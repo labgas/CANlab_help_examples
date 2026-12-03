@@ -246,10 +246,11 @@
 %                                     every covariate in the design, no interaction,
 %                                         roi_mean ~ effect(s) of interest + nuisance...
 %                                     Each effect is reported separately with BOTH q_BH and
-%                                     q_Storey. Storey needs many tests to estimate pi0 and falls
-%                                     back to BH when it cannot (an roi set is usually far too
-%                                     small for it), so with a handful of rois expect the two
-%                                     columns to agree. Effect size is Cohen's d for a two-level
+%                                     q_Storey. q_Storey, with the pi0 estimator chosen in
+%                                     LaBGAScore_Storey_FDR, is the reported correction; q_BH is
+%                                     for reference. Only when pi0 is not identifiable for the roi
+%                                     set does Storey fall back to BH, and the two columns then
+%                                     agree. Effect size is Cohen's d for a two-level
 %                                     effect, otherwise the partial correlation, and 'estimate'
 %                                     for a two-level effect is the DIFFERENCE between levels,
 %                                     not the raw beta.
