@@ -205,9 +205,22 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v8.5
+% c2a_second_level_regression.m         v8.6
 %
-% last modified: 2026/09/23
+% last modified: 2026/12/03
+%
+% v8.6  Bootstrapped MVPA results likewise go to c2a_mvpa_bootstrap_<prep_3a
+%       mvpa results file name>.mat instead of being appended to it.
+%       Region objects, region tables and TFCE thresholded images are saved
+%       to c2a_regions_<prep_3a results file name>.mat instead of being
+%       appended to prep_3a's results file. prep_3a rewrites that file from
+%       scratch, so any prep_3a rerun after c2a deleted them; on 2-3 October
+%       2026 this removed them from 7 models (discoverie 2h-2l, cfs 2b,
+%       moodbugs_wp2 3). Readers locate the file with
+%       LaBGAScore_c2a_region_file (LaBGAScore), which falls back to the old
+%       location. The c2a_region_info struct records when and from which
+%       results file the regions were made; region_objs_*{c} are in the order
+%       of the region_index column of the printed tables.
 %
 % v8.5  All region tables now go through LaBGAScore_region_table, the vendored
 %       copy that caps infinities only. The FDR, UNCORRECTED and BAYESIAN
@@ -2202,44 +2215,51 @@ end % for loop over contrasts/conditions
 % -------------------------------------------------------------------------
 
 fprintf('\n\n');
-printhdr('APPENDING REGION OBJECTS TO SAVED RESULTS');
+printhdr('SAVING REGION OBJECTS');
 fprintf('\n\n');
-    
+
+    % Region objects, region tables and the TFCE thresholded images go to a
+    % file of their own, c2a_regions_<prep_3a results file name>. Until v8.5
+    % they were APPENDED to prep_3a's results file, which prep_3a rewrites
+    % from scratch (save without -append): every prep_3a rerun after c2a
+    % silently deleted them. On 2-3 October 2026 that removed them from 7
+    % models in 3 studies, and the cluster CSVs extracted from them could no
+    % longer be traced to a report. Readers find the file with
+    % LaBGAScore_c2a_region_file, which falls back to the old location.
+
     if ~dorobfit_parcelwise
-        
-        cd(resultsdir); % unannex image_names_and_setup.mat file if already datalad saved to prevent write permission problems
-        ! git annex unannex regression_stats_and_maps*.mat
-        cd(rootdir);
-    
-        savefilenamedata_region = fullfile(resultsdir, ['regression_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix, '.mat']);
-        save(savefilenamedata_region, 'region_objs_unc', 'region_objs_fdr', 'region_tables_unc', 'region_tables_fdr', 'region_tables_cov_unc', 'region_tables_cov_fdr', '-append');
-        
-        if has_bayes
-            save(savefilenamedata_region, 'region_objs_Bayes', 'region_tables_Bayes', 'region_tables_cov_Bayes', '-append');
-        end
-        
-        if has_tfce
-            save(savefilenamedata_region, 'region_objs_tfce_unc', 'region_objs_tfce_corr', 'region_tables_tfce_unc', 'region_tables_tfce_corr', ...
-                'region_tables_cov_tfce_unc','region_tables_cov_tfce_corr', ...
-                'tfce_stat_imgs_thr_fdr', 'tfce_stat_imgs_thr_fwe', 'tfce_correction', '-append'); 
-        end
-        
+        results_base = ['regression_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix];
     else
-        
-        cd(resultsdir); % unannex image_names_and_setup.mat file if already datalad saved to prevent write permission problems
-        ! git annex unannex parcelwise_stats_and_maps*.mat
-        cd(rootdir);
-        
-        savefilenamedata_region = fullfile(resultsdir, ['parcelwise_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix, '.mat']);
-        save(savefilenamedata_region, 'region_objs_unc', 'region_objs_fdr', 'region_tables_unc', 'region_tables_fdr', 'region_tables_cov_unc', 'region_tables_cov_fdr', '-append');
-            
-        if has_bayes
-            save(savefilenamedata_region, 'region_objs_Bayes', 'region_tables_Bayes', 'region_tables_cov_Bayes', '-append');
-        end
-        
-    end 
-        
-    fprintf('\nAdded region objects for %s\n', mygroupnamefield);
+        results_base = ['parcelwise_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix];
+    end
+
+    savefilenamedata_region = fullfile(resultsdir, ['c2a_regions_', results_base, '.mat']);
+
+    % a previous run's copy may have been datalad-saved (a read-only annex symlink)
+    if exist(savefilenamedata_region, 'file')
+        [~, unannex_msg] = system(sprintf('cd "%s" && git annex unannex "%s"', resultsdir, ['c2a_regions_', results_base, '.mat']));
+        if ~isempty(strtrim(unannex_msg)), fprintf('%s\n', strtrim(unannex_msg)); end
+    end
+
+    c2a_region_info = struct('created', char(datetime('now','Format','yyyy-MM-dd HH:mm:ss')), ...
+        'results_file', fullfile(resultsdir, [results_base, '.mat']), ...
+        'note', 'region_objs_*{c} are in the order of the region_index column of the printed region tables');
+
+    region_vars = {'c2a_region_info', 'region_objs_unc', 'region_objs_fdr', 'region_tables_unc', 'region_tables_fdr', 'region_tables_cov_unc', 'region_tables_cov_fdr'};
+
+    if has_bayes
+        region_vars = [region_vars, {'region_objs_Bayes', 'region_tables_Bayes', 'region_tables_cov_Bayes'}];
+    end
+
+    if ~dorobfit_parcelwise && has_tfce
+        region_vars = [region_vars, {'region_objs_tfce_unc', 'region_objs_tfce_corr', 'region_tables_tfce_unc', 'region_tables_tfce_corr', ...
+            'region_tables_cov_tfce_unc','region_tables_cov_tfce_corr', ...
+            'tfce_stat_imgs_thr_fdr', 'tfce_stat_imgs_thr_fwe', 'tfce_correction'}];
+    end
+
+    save(savefilenamedata_region, region_vars{:}, '-v7.3');   % a fresh file each run, never -append
+
+    fprintf('\nSaved region objects for %s\n', mygroupnamefield);
 
     fprintf('\nFilename: %s\n', savefilenamedata_region);
     
@@ -2247,12 +2267,22 @@ fprintf('\n\n');
 if dobootstrap_mvpa_reg_cov
     
     fprintf('\n\n');
-    printhdr('APPENDING BOOTSTRAPPED MVPA RESULTS');
+    printhdr('SAVING BOOTSTRAPPED MVPA RESULTS');
     fprintf('\n\n');
     
-    savefilenamedata_mvpa = fullfile(resultsdir, ['mvpa_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix, '.mat']);
-    save(savefilenamedata_mvpa, 'mvpa_bs_stats_results','-append');
-    fprintf('\nSaved mvpa_stats_results for %s\n', mygroupnamefield);
+    % Own file, as for the region objects above: appending to prep_3a's
+    % mvpa_stats_and_maps_<...>.mat (as before v8.6) lost them on every later
+    % prep_3a run, which rewrites that file without -append.
+    mvpa_base = ['mvpa_stats_and_maps_', mygroupnamefield, '_', scaling_string, '_', results_suffix];
+    savefilenamedata_mvpa = fullfile(resultsdir, ['c2a_mvpa_bootstrap_', mvpa_base, '.mat']);
+    if exist(savefilenamedata_mvpa, 'file')
+        [~, unannex_msg] = system(sprintf('cd "%s" && git annex unannex "%s"', resultsdir, ['c2a_mvpa_bootstrap_', mvpa_base, '.mat']));
+        if ~isempty(strtrim(unannex_msg)), fprintf('%s\n', strtrim(unannex_msg)); end
+    end
+    c2a_mvpa_info = struct('created', char(datetime('now','Format','yyyy-MM-dd HH:mm:ss')), ...
+        'results_file', fullfile(resultsdir, [mvpa_base, '.mat']));
+    save(savefilenamedata_mvpa, 'c2a_mvpa_info', 'mvpa_bs_stats_results', '-v7.3');
+    fprintf('\nSaved mvpa_bs_stats_results for %s\n', mygroupnamefield);
 
     fprintf('\nFilename: %s\n', savefilenamedata_mvpa);
 
