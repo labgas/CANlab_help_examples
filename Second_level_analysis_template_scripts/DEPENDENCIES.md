@@ -3,7 +3,7 @@
 > **Generated file — do not edit.** Regenerate with
 > `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 25 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
-> Generated 2026-10-26 by MATLAB 2021a.
+> Generated 2026-12-10 by MATLAB 2021a.
 
 This document records which **external** functions each file calls and which
 repository those live in. Calls that resolve back into this repository, and
@@ -35,8 +35,8 @@ than guessed:
 | `a_set_up_paths_always_run_first` | Second_level_analysis_template_scripts | LaBGAScore | 2 | 0 |
 | `c2_SVM_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 12 | 1 |
 | `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 20 | 3 |
-| `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 18 |
-| `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 4 |
+| `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 20 |
+| `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 5 |
 | `c2h_run_multivariate_mediation` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 9 | 1 |
 | `d10_signature_riverplots` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 4 | 0 |
 | `d_signature_responses_generic` | Second_level_analysis_template_scripts | — | 0 | 0 |
@@ -61,7 +61,7 @@ than guessed:
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 193 | 70 |
+| CanlabCore | 213 | 70 |
 | LaBGAScore | 27 | 12 |
 | ooFmriDataObjML | 24 | 15 |
 | canlab_single_trials | 4 | 2 |
@@ -102,7 +102,7 @@ No external dependencies.
 - `print_matrix`
 - `region` *(@region)*
 - `roc_plot`
-- `threshold` *(@atlas)* — `ambiguous_within_repo`, 4 candidates
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
 **LaBGAScore**
@@ -116,9 +116,9 @@ No external dependencies.
 
 **CanlabCore**
 
-- `addblobs` *(@fmridisplay)*
+- `addblobs` *(@fmridisplay)* — `ambiguous_within_repo`, 2 candidates
 - `algorithm` *(@algorithm)* — `dotcall`
-- `apply_mask` *(@image_vector)*
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `atlas2region` *(@atlas)*
 - `canlab_results_fmridisplay`
 - `downsample_parcellation` *(@atlas)* — `dotcall`
@@ -129,7 +129,7 @@ No external dependencies.
 - `region` *(@region)*
 - `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `table_of_atlas_regions_covered` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
-- `threshold` *(@atlas)* — `ambiguous_within_repo`, 4 candidates
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
 **LaBGAScore**
@@ -146,19 +146,19 @@ No external dependencies.
 
 **CanlabCore**
 
-- `addblobs` *(@fmridisplay)*
-- `apply_mask` *(@image_vector)* — `dotcall`
+- `addblobs` *(@fmridisplay)* — `ambiguous_within_repo`, 2 candidates
+- `apply_mask` *(@fmri_surface_data)* — `dotcall`, 2 candidates
 - `canlab_results_fmridisplay`
 - `fit` *(@glm_map)* — `dotcall`, 2 candidates
 - `fmri_mask_image` *(@fmri_mask_image)*
 - `line_plot_multisubject`
 - `pipeline` *(@pipeline)* — `ambiguous`
-- `plot` *(@fmri_data)* — `dotcall`, 11 candidates
+- `plot` *(@fmri_data)* — `dotcall`, 12 candidates
 - `region` *(@region)*
 - `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `rescale` *(@fmri_data)* — `dotcall`
 - `test` *(@algorithm)* — `dotcall`
-- `threshold` *(@atlas)* — `ambiguous_within_repo`, 4 candidates
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
 **LaBGAScore**
@@ -183,7 +183,7 @@ No external dependencies.
 
 **CanlabCore**
 
-- `apply_mask` *(@image_vector)* — `dotcall`
+- `apply_mask` *(@fmri_surface_data)* — `dotcall`, 2 candidates
 - `autolabel_regions_using_atlas` *(@region)*
 - `fmri_mask_image` *(@fmri_mask_image)*
 - `get_wh_image` *(@image_vector)*
@@ -209,7 +209,7 @@ No external dependencies.
 
 **CanlabCore**
 
-- `apply_mask` *(@image_vector)*
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `fmri_mask_image` *(@fmri_mask_image)*
 - `get_wh_image` *(@image_vector)*
 - `group` *(@group)* — `dotcall`
@@ -251,15 +251,15 @@ No external dependencies.
 
 **CanlabCore**
 
-- `addblobs` *(@fmridisplay)*
-- `apply_mask` *(@image_vector)*
+- `addblobs` *(@fmridisplay)* — `ambiguous_within_repo`, 2 candidates
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `canlab_results_fmridisplay`
 - `fmri_mask_image` *(@fmri_mask_image)*
 - `load_atlas`
 - `region` *(@region)*
 - `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `searchlight_correlation`
-- `threshold` *(@atlas)* — `ambiguous_within_repo`, 4 candidates
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
 **LaBGAScore**
@@ -406,7 +406,7 @@ No external dependencies.
 - `create_figure`
 - `enforce_variable_types` *(@image_vector)*
 - `qc_metrics_second_level` *(@image_vector)*
-- `replace_empty` *(@image_vector)*
+- `replace_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 
 **ComBatHarmonization**
 
@@ -422,9 +422,9 @@ No external dependencies.
 
 **CanlabCore**
 
-- `addblobs` *(@fmridisplay)*
-- `apply_mask` *(@image_vector)*
-- `apply_parcellation` *(@image_vector)*
+- `addblobs` *(@fmridisplay)* — `ambiguous_within_repo`, 2 candidates
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
+- `apply_parcellation` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `atlas2region` *(@atlas)*
 - `barplot_columns`
 - `canlab_results_fmridisplay`
@@ -447,7 +447,7 @@ No external dependencies.
 - `scn_standard_colors`
 - `ste`
 - `test` *(@algorithm)* — `dotcall`
-- `threshold` *(@atlas)* — `ambiguous_within_repo`, 4 candidates
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 - `validate_object` *(@fmri_data)* — `ambiguous_within_repo`, 2 candidates
 
@@ -466,7 +466,7 @@ No external dependencies.
 
 **CanlabCore**
 
-- `apply_mask` *(@image_vector)*
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `enforce_variable_types` *(@image_vector)*
 - `fit` *(@glm_map)* — `dotcall`, 2 candidates
 - `fmri_mask_image` *(@fmri_mask_image)*
@@ -504,7 +504,7 @@ No external dependencies.
 **CanlabCore**
 
 - `get_wh_image` *(@image_vector)* — `ambiguous`
-- `remove_empty` *(@image_vector)*
+- `remove_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 
 **LaBGAScore**
 
