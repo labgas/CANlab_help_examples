@@ -131,6 +131,31 @@ Document this dependency at a high level (what's called and why) rather than div
 
 `DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 20 scripts in README.md's Script reference (4 Group 1 + 16 Group 2) plus the five `mvpa_reg_cov_*` helpers, so 25 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
+**Regeneration recipe** (last run 2026-12-10, `0e4e0b9`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes):
+
+```matlab
+% path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
+p = strsplit(path, pathsep);
+bad = p(contains(p,'ExploreASL') | contains(p,'osprey_2_9_0'));
+if ~isempty(bad), rmpath(strjoin(bad,pathsep)); end
+addpath('/opt/KUL_apps/spm12','-begin');
+addpath(genpath('/data/master_github_repos/LaBGAScore'),'-end');
+p = strsplit(path, pathsep); st = p(contains(p,'/canlab_single_trials'));
+if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'); end
+
+IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
+repo  = '/data/master_github_repos/CANlab_help_examples';
+files = fullfile(repo, <the 25 `path:` entries of the current dependencies.yml>);
+LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
+    'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
+    'reponame', 'CANlab_help_examples (LaBGAS fork)');
+```
+
+- Take the file list from the current `dependencies.yml` (`path:` fields), plus any script newly added to README.md's Script reference.
+- **Diff the new `.tsv` against the old one on (Caller, Callee, Repo)** before committing. A lost edge needs an explanation (a script change); the traps that remove edges silently are a second clone of a dependency (`osprey_2_9_0`) and path order (`canlab_single_trials` before CanlabCore drops `get_wh_image`). See "Dependency documentation" in LaBGAScore's `clean/README_provenance.md`.
+- Expected noise: `NCandidates`/`Confidence` changes when CanlabCore gains a same-named method in another class (2026-12-10: `@fmri_surface_data`, `@image_vector/addblobs` gave 20 extra `ambiguous_within_repo` rows, no repository change).
+- Then refresh the website: `python3 scripts/refresh_dependencies.py` in `labgas.github.io`, validate, commit `_data/dependencies.yml`, push.
+
 Provenance — which commit of CanlabCore et al. produced a given result — is recorded by LaBGAScore's `clean/LaBGAScore_prov_*` tooling, not by anything here. See `clean/README_provenance.md` in LaBGAScore.
 
 **Adapting these templates is where studies actually go wrong**, and the catalogue of how
