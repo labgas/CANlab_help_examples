@@ -151,6 +151,7 @@ LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
 ```
 
+- Before regenerating, run LaBGAScore's `clean/checker_positive_controls/run_dep_map_control.m` (same path setup); it must print `DEP_MAP CONTROL OK`. It guards the variable detection fixed in dep_map v1.1 (2026-12-10), where a variable assigned after `;` or `,` was reported as a call.
 - Take the file list from the current `dependencies.yml` (`path:` fields), plus any script newly added to README.md's Script reference.
 - **Diff the new `.tsv` against the old one on (Caller, Callee, Repo)** before committing. A lost edge needs an explanation (a script change); the traps that remove edges silently are a second clone of a dependency (`osprey_2_9_0`) and path order (`canlab_single_trials` before CanlabCore drops `get_wh_image`). See "Dependency documentation" in LaBGAScore's `clean/README_provenance.md`.
 - Expected noise: `NCandidates`/`Confidence` changes when CanlabCore gains a same-named method in another class (2026-12-10: `@fmri_surface_data`, `@image_vector/addblobs` gave 20 extra `ambiguous_within_repo` rows, no repository change).
