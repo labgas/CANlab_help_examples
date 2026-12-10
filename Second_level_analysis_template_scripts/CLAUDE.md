@@ -338,7 +338,9 @@ by copying `pm.weights.weight_obj` and swapping its `.dat`.
 Every spatial threshold - voxelwise, parcelwise, TFCE, Bayes, MVPA weight maps -
 flows through it, so they are already uniform. Storey appears ONLY in the
 small-`m` tabular contexts (8 ROIs, 30 neurotransmitter maps) via
-`LaBGAScore_Storey_FDR`, reported alongside BH rather than instead of it.
+`LaBGAScore_Storey_FDR`. There, q_Storey with the chosen pi0 estimator (default
+`decreaseslope`) is the reported correction. The tables still carry a BH column,
+but do not report BH alongside Storey (decision 2026-12-02).
 
 Do not "upgrade" the spatial path to Storey. The binding constraint at voxel
 scale is DEPENDENCE, not m: BH controls FDR under positive regression dependency,

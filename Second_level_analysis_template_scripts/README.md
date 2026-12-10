@@ -32,10 +32,10 @@ For any given second-level model, there is a matching pair of folders: `code/sec
 **None of the scripts documented here are ever run directly from this GitHub repo.** Every script — both the 4 Group 1 scripts and all Group 2 scripts — is copied into the study's `code/secondlevel/model_x/` folder and renamed:
 
 ```
-projname_mM_sN_scriptname.m
+<proj>_secondlevel_m<M><letter>_s<N>_scriptname.m
 ```
 
-where `M` is the model number and `N` is the script's sequential order within that model — e.g. `myproj_m1_s5_prep_3a_run_second_level_regression_and_save.m`. The `core_scripts_to_run_without_modifying/` directory name refers to not changing the *analysis logic* of Group 2 scripts, not to running them in place from the repo.
+where `M` is the number of the **first-level** model the second-level model is built on, `<letter>` distinguishes second-level models built on the same first-level model, and `N` is the script's sequential order within that model — e.g. `cfs_secondlevel_m2a_s6_prep_3a_run_second_level_regression_and_save.m`. The model folder follows the same rule; see [the naming convention in `LaBGAS_fMRI_analysis_workflow.md`](https://github.com/labgas/LaBGAScore/blob/main/LaBGAS_fMRI_analysis_workflow.md#naming-convention), which is authoritative. Models created before that convention keep their old names. The `core_scripts_to_run_without_modifying/` directory name refers to not changing the *analysis logic* of Group 2 scripts, not to running them in place from the repo.
 
 - **Group 1 copies** are substantively edited per study (paths, conditions, contrasts, behavioral data).
 - **Group 2 copies** are only *lightly* edited — typically just the first section, updating the call to `a_set_up_paths_always_run_first` to point at the study's own renamed copy of that script.
