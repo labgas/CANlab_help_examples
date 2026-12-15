@@ -129,9 +129,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 20 scripts in README.md's Script reference (4 Group 1 + 16 Group 2) plus the five `mvpa_reg_cov_*` helpers, so 25 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 20 scripts in README.md's Script reference (4 Group 1 + 16 Group 2) plus the six `mvpa_reg_cov_*` helpers, so 26 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-10, `0e4e0b9`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes):
+**Regeneration recipe** (last run 2026-12-15, adding `mvpa_reg_cov_require_resampling_fix`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -145,7 +145,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 25 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the 26 `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -305,7 +305,26 @@ masks - not a matrix, so it cannot be collapsed by multiplication.
 **Bootstrap p can collapse.** On a strongly regularised model the weights are
 near-identical across resamples, the empirical p floors at `2/(nboot+1)` for
 every voxel, and the FDR mask becomes meaningless. c2a counts voxels at the floor
-and says so. Stability selection is the recommended inference there.
+and says so. Stability selection is the recommended inference there. NOTE this
+claim is taken from the `@predictive_model` class docs, not measured here, and
+identical resamples are also what the seeding defect below produced.
+
+**Seeded resampling needs CanlabCore `b531ca83` (2026-12-01).** Before it, `fit()`
+re-seeded the global stream with `random_state` and bootstrap /
+permutation_test / stability_selection drew from that stream, so a SEEDED object
+gave identical resamples after the first (after each parfor worker's first).
+Measured 2026-12-15 on model_2k (n = 93, p = 149154, 24 boots, 12 workers): 13 of
+24 distinct seeded; and an UNSEEDED bootstrap run in the same pool right after gave
+2 of 24, because the seeded fits had re-seeded every worker to the same state (a
+fresh pool gave 24 of 24). Since the fix: 24 of 24, rerun identical, serial =
+parallel to 2.3e-16. The fix also made `parfor` conditional on `use_parallel`,
+which objects saved by prep_3a carry as `[]` - so c2a v8.7 sets it, and seeds with
+`boot_seed_mvpa_reg_cov` (a2, 20261215). `mvpa_reg_cov_require_resampling_fix`
+errors when a seed is about to be used on an older CanlabCore; c2a,
+`mvpa_reg_cov_tuned_nested` and `mvpa_reg_cov_predictive_model` call it. No
+reported LaBGAS run was seeded (every MVPA-on-covariate run used `tuned_nested`,
+whose `pm_full` had no `random_state`), so none was hit directly; the only exposure
+would be an unseeded bootstrap in a pool previously re-seeded by a seeded one.
 
 **Stability selection: k and the threshold are coupled.** Meinshausen & Buhlmann
 (2010) bound `E(V) <= k^2/((2*pi-1)*p)`, valid only for `pi > 0.5`, and `k` enters

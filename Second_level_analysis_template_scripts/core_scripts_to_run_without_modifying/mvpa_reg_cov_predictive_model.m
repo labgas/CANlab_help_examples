@@ -32,7 +32,11 @@ function [pm, stab] = mvpa_reg_cov_predictive_model(mvpa_dat, fold_labels, varar
 %                      own default (10% of features, floor 10).
 %   **'stab_threshold':** selection frequency at/above which a feature counts
 %                      as stable. Default 0.6, per Meinshausen & Buhlmann.
-%   **'seed':**          RNG seed; set it or nothing is reproducible.
+%   **'seed':**          RNG seed; set it or nothing is reproducible. Passed as
+%                        random_state, which requires CanlabCore b531ca83
+%                        (2026-12-01) or later for nperm/nboot/nstab: before it,
+%                        a seeded object made every resample after the first
+%                        identical. Checked by mvpa_reg_cov_require_resampling_fix.
 %   **'use_parallel':**  true (default).
 %
 % :Outputs:
@@ -123,6 +127,10 @@ end
 if isempty(o.seed)
     warning(['seed is empty, so the fold split and the permutation null are ' ...
              'NOT reproducible. Set it before reporting anything.']);
+elseif o.nperm > 0 || o.nboot > 0 || o.nstab > 0
+    % A seeded object made every resample identical before CanlabCore b531ca83:
+    % degenerate permutation null, collapsed bootstrap, 0/1 stability frequencies.
+    mvpa_reg_cov_require_resampling_fix('mvpa_reg_cov_predictive_model');
 end
 
 % -------------------------------------------------------------------------

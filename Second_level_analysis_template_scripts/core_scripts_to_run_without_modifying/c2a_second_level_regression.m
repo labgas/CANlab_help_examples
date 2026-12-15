@@ -83,6 +83,19 @@
 %     mvpa bootstrapping options
 %
 %       * boot_n_mvpa_reg_cov           number of bootstrap samples
+%       * boot_seed_mvpa_reg_cov        seed for the bootstrap (and the stability
+%                                       resamples) of the 'tuned_nested' /
+%                                       'predictive_model' engines. Set in a2
+%                                       (20261215); a study a2 that predates the
+%                                       option falls back to cv_seed_mvpa_reg_cov.
+%                                       It OVERRIDES the
+%                                       random_state the saved object carries.
+%                                       Set [] explicitly to keep the object's own
+%                                       (an unseeded object then gives a different
+%                                       bootstrap on every run). Seeded resampling
+%                                       needs CanlabCore b531ca83 or later, which
+%                                       is checked: before it, a seeded object made
+%                                       every resample identical.
 %       * mvpa_engine                   'tuned_nested' (default), 'predictive_model'
 %                                       or 'legacy'. MUST MATCH THE ENGINE prep_3a
 %                                       RAN. 'tuned_nested' and 'predictive_model'
@@ -205,9 +218,29 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v8.6
+% c2a_second_level_regression.m         v8.7
 %
-% last modified: 2026/12/03
+% last modified: 2026/12/15
+%
+% v8.7  The MVPA bootstrap is seeded and parallel. CanlabCore b531ca83
+%       (2026-12-01) changed @predictive_model's bootstrap: each resample now
+%       comes from its own substream seeded by random_state (reproducible,
+%       identical serial or parallel), and parfor runs ONLY when use_parallel
+%       is set. Before that commit a SEEDED object made every resample after
+%       the first identical, so the bootstrap was left unseeded here, and every
+%       object prep_3a saved - tuned_nested's pm_full always - carries
+%       use_parallel = [], so it would now bootstrap serially. c2a therefore
+%       sets use_parallel = true when it is empty and random_state =
+%       boot_seed_mvpa_reg_cov (new option, default cv_seed_mvpa_reg_cov), and
+%       passes the same seed to the legacy-rebuild branch. It refuses to seed
+%       on a CanlabCore without the fix (mvpa_reg_cov_require_resampling_fix).
+%       Validated on proj_discoverie model_2k (n = 93, p = 149154, 24 boots):
+%       24/24 distinct resamples, a rerun identical (max diff 0), serial vs
+%       parallel max diff 2.3e-16, the refit with the new arguments identical to
+%       the saved pm_full. On the old CanlabCore the same seeded bootstrap gave
+%       13 distinct of 24 (12 workers), and an UNSEEDED one run in the same pool
+%       straight after gave 2 of 24, because the seeded fits had re-seeded every
+%       worker identically; unseeded in a fresh pool gave 24 of 24.
 %
 % v8.6  Bootstrapped MVPA results likewise go to c2a_mvpa_bootstrap_<prep_3a
 %       mvpa results file name>.mat instead of being appended to it.
@@ -1975,13 +2008,41 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                     X_pm = double(mvpa_fmri_dats{j}.dat)';
                     Y_pm = mvpa_fmri_dats{j}.Y(:);
 
+                    % BOOTSTRAP SEED AND PARALLELISM. Since CanlabCore b531ca83,
+                    % bootstrap() draws resample b from substream b of a stream
+                    % seeded by the object's random_state (reproducible, identical
+                    % serial or parallel), and runs parfor ONLY when use_parallel
+                    % is set. Objects saved by prep_3a before that carry
+                    % use_parallel = [] - tuned_nested's pm_full always did - and
+                    % would now bootstrap SERIALLY, so both are set here.
+                    if ~exist('boot_seed_mvpa_reg_cov','var')
+                        if exist('cv_seed_mvpa_reg_cov','var'), boot_seed_mvpa_reg_cov = cv_seed_mvpa_reg_cov;
+                        else, boot_seed_mvpa_reg_cov = []; end
+                    end
+                    if ~isempty(boot_seed_mvpa_reg_cov)
+                        % a seeded object made every resample identical before the fix
+                        mvpa_reg_cov_require_resampling_fix('c2a bootstrap');
+                    end
+
                     if isfield(mvpa_results{j},'pm') && ~isempty(mvpa_results{j}.pm) ...
                             && isa(mvpa_results{j}.pm,'predictive_model')
 
                         fprintf(['\nbootstrapping the predictive_model object prep_3a fitted ' ...
                                  '(algorithm %s) - NOT refitting\n'], mvpa_results{j}.pm.algorithm);
-                        pm_bs = bootstrap(mvpa_results{j}.pm, X_pm, Y_pm, ...
+                        pm_saved = mvpa_results{j}.pm;
+                        if isempty(pm_saved.use_parallel), pm_saved.use_parallel = true; end
+                        if ~isempty(boot_seed_mvpa_reg_cov)
+                            pm_saved.random_state = boot_seed_mvpa_reg_cov;
+                        end
+                        if isempty(pm_saved.random_state)
+                            fprintf('bootstrap: UNSEEDED - a rerun gives different resamples\n');
+                        else
+                            fprintf('bootstrap: random_state = %d, use_parallel = %s\n', ...
+                                pm_saved.random_state, mat2str(pm_saved.use_parallel));
+                        end
+                        pm_bs = bootstrap(pm_saved, X_pm, Y_pm, ...
                                           'nboot', boot_n_mvpa_reg_cov);
+                        clear pm_saved
                         % returns a STRUCT: pm's diagnostics property is protected,
                         % so an external function cannot attach to it
                         stab_bs = mvpa_reg_cov_stability_from_boot(pm_bs, X_pm, Y_pm, ...
@@ -2015,6 +2076,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                         [pm_bs, stab_bs] = mvpa_reg_cov_predictive_model(mvpa_fmri_dats{j}, fl_pm, ...
                                     'algorithm',      alg_pm, ...
                                     'modeloptions',   mo_pm, ...
+                                    'seed',           boot_seed_mvpa_reg_cov, ...
                                     'nperm',          0, ...
                                     'nboot',          boot_n_mvpa_reg_cov, ...
                                     'nstab',          nstab_mvpa_reg_cov, ...

@@ -1,9 +1,9 @@
 # CANlab_help_examples (LaBGAS fork) — dependency overview
 
 > **Generated file — do not edit.** Regenerate with
-> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 25 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
+> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 26 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
-> Generated 2026-12-10 by MATLAB 2021a.
+> Generated 2026-12-15 by MATLAB 2021a.
 
 This document records which **external** functions each file calls and which
 repository those live in. Calls that resolve back into this repository, and
@@ -45,6 +45,7 @@ than guessed:
 | `mvpa_reg_cov_benchmark_algorithms` | Second_level_analysis_template_scripts | CanlabCore | 5 | 2 |
 | `mvpa_reg_cov_oofmri` | Second_level_analysis_template_scripts | CanlabCore, ooFmriDataObjML | 7 | 2 |
 | `mvpa_reg_cov_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 8 | 2 |
+| `mvpa_reg_cov_require_resampling_fix` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `mvpa_reg_cov_stability_from_boot` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `mvpa_reg_cov_tuned_nested` | Second_level_analysis_template_scripts | CanlabCore | 6 | 4 |
 | `prep_1_set_conditions_contrasts_colors` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
@@ -329,6 +330,12 @@ No external dependencies.
 - `permutation_test` *(@predictive_model)*
 - `predictive_model` *(@predictive_model)*
 - `weight_map_object` *(@predictive_model)*
+
+### `mvpa_reg_cov_require_resampling_fix`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/mvpa_reg_cov_require_resampling_fix.m`
+
+No external dependencies.
 
 ### `mvpa_reg_cov_stability_from_boot`
 

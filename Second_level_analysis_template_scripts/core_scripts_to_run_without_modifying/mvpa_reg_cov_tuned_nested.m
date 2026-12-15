@@ -140,6 +140,14 @@ function out = mvpa_reg_cov_tuned_nested(mvpa_dat, fold_labels, strata, varargin
 % inside the fold loop below.
 %
 % ..
+%     2026-12-15: the full-data refit (out.pm_full, which c2a bootstraps) now
+%     carries use_parallel = true and random_state = seed. Since CanlabCore
+%     b531ca83 @predictive_model's bootstrap runs parfor only when use_parallel
+%     is set, and a seeded bootstrap is reproducible; before it, a seeded object
+%     made every resample identical, so a seed requires that commit (checked by
+%     mvpa_reg_cov_require_resampling_fix). The fit itself is unchanged
+%     (verified identical weights on model_2k).
+%
 %     Copyright (C) 2026 Lukas Van Oudenhove. GPLv3.
 % ..
 
@@ -257,9 +265,20 @@ if o.nperm > 0
 end
 
 % full-data refit at the modal hyperparameter, for the weight map
+% use_parallel and random_state are set because c2a BOOTSTRAPS this object.
+% Since CanlabCore b531ca83, @predictive_model's bootstrap / permutation_test
+% run parfor only when use_parallel is set (serial otherwise), and draw each
+% resample from a substream seeded by random_state, so a seeded bootstrap is
+% reproducible and identical in serial and parallel runs. Before that commit a
+% seeded object made every resample identical, hence the version check.
 best = mode(out.chosen);
-pmf  = predictive_model('algorithm', char(o.algorithm), 'task', 'regression', ...
-                        'modeloptions', local_opts(o.grid, best));
+pmf_args = {'algorithm', char(o.algorithm), 'task', 'regression', ...
+            'modeloptions', local_opts(o.grid, best), 'use_parallel', true};
+if ~isempty(o.seed)
+    mvpa_reg_cov_require_resampling_fix('tuned_nested full-data refit');
+    pmf_args = [pmf_args, {'random_state', o.seed}];
+end
+pmf  = predictive_model(pmf_args{:});
 out.pm_full = weight_map_object(fit(pmf, X, Y), mvpa_dat);
 out.best_overall = best;
 

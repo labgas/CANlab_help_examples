@@ -42,7 +42,7 @@
 %
 % a2_set_default_options.m         v7.2
 %
-% last modified: 2026/08/13
+% last modified: 2026/12/15
 %
 %
 %% PREP_2_LOAD_IMAGE_DATA_AND_SAVE & PREP_3_CALC_UNIVARIATE_CONTRAST_MAPS_AND_SAVE
@@ -326,6 +326,7 @@ BF_threshold_glm = 10;                                          % threshold for 
 dobootstrap_mvpa_reg_cov = false;                                % default false                bootstrapping; takes a lot of time, hence only use true for final analysis, since this takes a lot of time, especially if boot_n is set to 10k samples
     % mvpa bootstrapping options
     boot_n_mvpa_reg_cov = 5000;                                      % default 5000                 number of bootstrap samples, reduce number for quick results, increase to 10k for publication
+    boot_seed_mvpa_reg_cov = 20261215;                               % default 20261215             'tuned_nested'/'predictive_model' engines: seed of the c2a bootstrap and stability resamples, set on the saved object (overrides its random_state); [] = keep the object's own (unseeded = different on every run). Needs CanlabCore b531ca83+, checked in c2a
     parallelstr_mvpa_reg_cov = 'noparallel';                         % default 'noparallel'         'parallel', use parallel processing for bootstrapping, which is faster, but sometimes fails due to memory issues
     cons2boot_mvpa_reg_cov = [];                                     % default empty                bootstrap all conditions/contrasts in DAT.contrasts/conditions; specify indices for contrasts or conditions to bootstrap if you want to bootstrap a subset
     % mvpa thresholding options

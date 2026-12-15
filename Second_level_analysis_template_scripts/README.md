@@ -205,13 +205,28 @@ saved `@predictive_model` object rather than refitting: this is how
 proj_discoverie model_2k's tuned `immune_PC1` pattern was bootstrapped
 (`s6c1t` → `s7c`, r = +0.181, p = .0445), where the study script had to pin
 `mvpa_engine = 'predictive_model'` by hand to reach that branch while reading
-`s6c1t`'s results. Routing `tuned_nested` there removes the manual step. Two
+`s6c1t`'s results. Routing `tuned_nested` there removes the manual step. Three
 cautions:
 
+- **Seeded resampling needs CanlabCore `b531ca83` (2026-12-01) or later.** Before
+  it, `@predictive_model`'s `fit()` re-seeded the global random stream with
+  `random_state` and the resampling methods drew from that stream, so with a seed
+  set every resample after the first was identical: collapsed bootstrap SEs,
+  one-valued permutation nulls, 0/1 stability frequencies. Since it, each
+  resample has its own substream and `parfor` runs only when `use_parallel` is
+  set. `c2a` (v8.7) therefore sets `use_parallel = true` and seeds the bootstrap
+  with `boot_seed_mvpa_reg_cov`, and refuses to seed on an older CanlabCore.
+  None of our reported runs was seeded (the `tuned_nested` refit carried no
+  `random_state`), so none was hit directly. Results from the `predictive_model`
+  engine with a seed on an older CanlabCore are invalid.
 - **Bootstrap z/p collapse on strongly regularised models.** Weights come out
   near-identical across resamples, the empirical p floors at `2/(nboot+1)` for
   every voxel, and the FDR mask means nothing. `c2a` counts voxels at the floor
   and says so in the report; stability selection is the inference to read there.
+  This warning comes from the `@predictive_model` class documentation, not from a
+  measurement on our data, and identical resamples are exactly what the seeding
+  defect above produced - check the distinct-resample count before attributing
+  a collapse to regularisation.
 - **Stability selection's threshold and top-`k` are coupled.** Meinshausen &
   Bühlmann (2010) bound `E(V) ≤ k²/((2π−1)p)` for `π > 0.5`. The class defaults
   (`k = 2000`, `π = 0.6`) control nothing at brain scale — at `p ≈ 149k` they
@@ -350,7 +365,7 @@ One point from that guide matters directly here: the `con_000N` numbering that `
 
 [`DEPENDENCIES.md`](DEPENDENCIES.md) documents what each script calls and which repository
 each of those lives in. It covers the **20 scripts listed above** (4 Group 1 + 16
-Group 2) plus the five `mvpa_reg_cov_*` helpers they call, so 25 files in all — the
+Group 2) plus the six `mvpa_reg_cov_*` helpers they call, so 26 files in all — the
 set LaBGAS actively uses and maintains — not the ~113 scripts in this
 folder, the rest of which are generic CANlab machinery LaBGAS does not document.
 
