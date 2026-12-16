@@ -218,9 +218,18 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v8.7
+% c2a_second_level_regression.m         v8.8
 %
-% last modified: 2026/12/15
+% last modified: 2026/12/16
+%
+% v8.8  One-sample designs with doTFCE crashed in the TFCE display
+%       ("Unrecognized function or variable 'groupnames_string'"): the
+%       'onesample' branches used groupnames_string, which only prep_3a
+%       defines, so they worked only when c2a ran in prep_3a's MATLAB session.
+%       They now use c2a's own names_string ('intercept'). The TFCE montage
+%       titles fall back to it too, instead of an empty regressor name
+%       (wh_interest is all false in a one-sample design). Reported by
+%       Alexine Mennes, proj_bitter-reward model_3.
 %
 % v8.7  The MVPA bootstrap is seeded and parallel. CanlabCore b531ca83
 %       (2026-12-01) changed @predictive_model's bootstrap: each resample now
@@ -805,6 +814,15 @@ for c = 1:size(results, 2) % number of contrasts or conditions
         for name = 2:size(names,2)
             names_string = [names_string,' ',names{name}];
         end
+
+    % regressor label for the TFCE montage titles: the regressor(s) of interest,
+    % or names_string ('intercept') for a one-sample design, where wh_interest is
+    % all false (v8.8)
+    if isprop(results{c}, 'wh_interest') && any(results{c}.wh_interest)
+        tfce_regressor_label = strjoin(cellstr(results{c}.variable_names(results{c}.wh_interest)), ', ');
+    else
+        tfce_regressor_label = names_string;
+    end
     
         if ~dorobfit_parcelwise
 
@@ -1455,8 +1473,8 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                     case 'onesample'
 
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, groupnames_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, groupnames_string, mask_string, scaling_string);
+                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                        figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
 
                     case 'group'
 
@@ -1488,7 +1506,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
             figure;
 
             o2 = montage(tfce_dat_thr_corr,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
-            o2 = title_montage(o2, 5, sprintf('tfce %s p < %s %s %s %s %s', tfce_corr_label, num2str(tfce_corr_thresh), regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string));
+            o2 = title_montage(o2, 5, sprintf('tfce %s p < %s %s %s %s %s', tfce_corr_label, num2str(tfce_corr_thresh), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
             set(gcf, 'Tag', figtitle); plugin_set_figure_size;
             drawnow, snapnow;
                 if save_figures_glm
@@ -1502,8 +1520,8 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                     case 'onesample'
 
-                        fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, groupnames_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, groupnames_string, mask_string, scaling_string);
+                        fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                        figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
 
                     case 'group'
 
@@ -1651,8 +1669,8 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                     case 'onesample'
 
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, groupnames_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, groupnames_string, mask_string, scaling_string);
+                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                        figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
 
                     case 'group'
 
@@ -1688,7 +1706,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
             % p_threshold_glm is a NUMBER, so ['tfce q < ' 0.005 ...] concatenated
             % char(0.005), a control character, not the text "0.005". Also this map is
             % thresholded UNCORRECTED, so it is a p, not a q.
-            o2 = title_montage(o2, 5, sprintf('tfce uncorrected p < %s %s %s %s %s', num2str(p_threshold_glm), regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string));
+            o2 = title_montage(o2, 5, sprintf('tfce uncorrected p < %s %s %s %s %s', num2str(p_threshold_glm), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
             set(gcf, 'Tag', figtitle); plugin_set_figure_size;
             drawnow, snapnow;
                 if save_figures_glm
@@ -1707,8 +1725,8 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                         case 'onesample'
 
-                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, groupnames_string, mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, groupnames_string, mask_string, scaling_string);
+                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
 
                         case 'group'
 
