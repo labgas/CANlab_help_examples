@@ -175,11 +175,17 @@
 %         and repaired both permutation schemes; the two-sample null had been
 %         degenerate, and one-sample with covariates could never reject.
 %
-%         CONTINUOUS regressors (design_matrix_type 'custom' with an empty
-%         DAT.BETWEENPERSON.group) are supported since v9.5: TFCE tests the
-%         slope of the single non-nuisance column, with nuisance_covs as
-%         Freedman-Lane covariates. With more than one effect of interest
-%         there is no single slope, and TFCE is skipped with a message.
+%         'custom' designs with an empty DAT.BETWEENPERSON.group: TFCE tests
+%         the slope of each non-nuisance column in turn (continuous since
+%         v9.5, binary too since v9.7), with all other columns as
+%         Freedman-Lane covariates, so a three-group design dummy-coded
+%         against a reference group gets one TFCE map per group. With
+%         several effects of interest tfce_regression_stats_results{c} is a
+%         struct array, one element per column, named in .regressor.
+%         A GROUP with nuisance_covs is tested by the OLS t of the group
+%         adjusted for the covariates since LaBGAScore's 2026-12-16 fix of
+%         group_tfce_from_subject_maps; before, the observed TFCE map was the
+%         unadjusted two-sample t. Rerun such models.
 %         Note the TFCE statistic is the OLS t, so beside a robust GLM
 %         (dorobust) its map differs slightly from regression_stats.t.
 %
@@ -499,10 +505,19 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.6
+% prep_3a_run_second_level_regression_and_save.m         v9.7
 %
 % last modified: 2026/12/16
 %
+% v9.7  TFCE for EVERY effect of interest of a 'custom' design without a
+%       grouping factor, each in turn with the other columns as Freedman-Lane
+%       covariates, binary columns included (a group against a reference in a
+%       dummy-coded multi-group design). Before, only a single continuous
+%       effect of interest got TFCE. tfce_regression_stats_results{c} is a
+%       struct array with a .regressor field (empty for the single map of
+%       the other designs); c2a v8.9 reports each element. Group designs with
+%       nuisance_covs: see the LaBGAScore fix of group_tfce_from_subject_maps
+%       (2026-12-16) - no code change here, but results need a rerun.
 % v9.6  Bayes factor maps (doBayes) from LaBGAScore_bf_regression instead of
 %       CanlabCore's estimateBayesFactor(t, 't'). The latter applies the
 %       ONE-SAMPLE JZS t-test with all N observations to every regressor's
@@ -2418,6 +2433,10 @@ for c = 1:kc
             printhdr('Calculating voxel-wise TFCE maps');
             fprintf('\n\n');
             
+            % tfce_runs holds one element per TFCE map: one, except for a 'custom'
+            % design without grouping factor and several effects of interest (v9.7)
+            tfce_runs = struct('regressor', {}, 'tfce_dat', {}, 'tfce_stat_img', {}, 'tfce_info', {});
+            
             switch design_matrix_type
                 
                 case 'onesample'
@@ -2454,6 +2473,15 @@ for c = 1:kc
                               
                            
                        if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
+                           
+                           % With covariates, group_tfce_from_subject_maps runs
+                           % 'twosample' as 'regression' (LaBGAScore, 2026-12-16):
+                           % the OLS t of the group adjusted for the covariates,
+                           % Freedman-Lane. Before, the observed TFCE map was the
+                           % UNADJUSTED two-sample t. Results of models with a
+                           % group and nuisance_covs made before that date need a
+                           % rerun. The sign convention (lower group code minus
+                           % higher) is unchanged; two-sided TFCE is unsigned.
                                
                            switch tfce_sidedness
 
@@ -2485,69 +2513,81 @@ for c = 1:kc
                        
                     else
                         
-                        % CONTINUOUS effect of interest: DAT.BETWEENPERSON.group is
-                        % empty, so the design has no grouping factor. TFCE tests the
-                        % slope of the ONE non-nuisance column (design 'regression'),
-                        % with the nuisance columns as Freedman-Lane covariates. Both
-                        % are taken from cat_obj.X, whose rows are exactly the images
-                        % in cat_obj_tfce (subjects with a missing value were dropped
+                        % NO GROUPING FACTOR: DAT.BETWEENPERSON.group is empty. TFCE
+                        % tests the slope of each non-nuisance column in turn (design
+                        % 'regression'), with every OTHER column - the nuisance
+                        % covariates and the other effects of interest - as
+                        % Freedman-Lane covariates. That is the OLS t of each column
+                        % in the full design. Since v9.7 the column may be binary, so
+                        % one group against a reference in a three-group design
+                        % (dummy-coded, reference = intercept) gets its own TFCE map;
+                        % before, only ONE continuous effect of interest was supported
+                        % and any other design was skipped. Columns come from
+                        % cat_obj.X, whose rows are exactly the images in
+                        % cat_obj_tfce (subjects with a missing value were dropped
                         % above, via imgs_nan), so the design cannot misalign.
-                        %
-                        % More than one effect of interest has no single slope to
-                        % test, so TFCE is skipped for that contrast with a message
-                        % rather than run on an arbitrary column.
                         wh_int_tfce = find(~idx_nuisance);
-                        x_tfce = [];
-                        if numel(wh_int_tfce) == 1
-                            x_tfce = double(cat_obj.X(:, wh_int_tfce));
-                        end
                         
-                        if isempty(x_tfce) || numel(unique(x_tfce)) <= 2
+                        if isempty(wh_int_tfce)
                             
-                            fprintf(['\nTFCE SKIPPED for this contrast: design ''custom'' with an empty ' ...
-                                     'DAT.BETWEENPERSON.group needs exactly ONE continuous effect of ' ...
-                                     'interest; found %d non-nuisance column(s): %s.\n' ...
-                                     'Name the others in nuisance_covs, or fill DAT.BETWEENPERSON.group ' ...
-                                     'for a two-group design.\n\n'], numel(wh_int_tfce), ...
-                                     strjoin(groupnames(wh_int_tfce), ', '));
+                            fprintf('\nTFCE SKIPPED for this contrast: every column of the design is a nuisance covariate.\n\n');
                             tfce_done_c = false;
                             
                         else
                             
-                            covs_tfce = double(cat_obj.X(:, idx_nuisance));
-                            fprintf('\nTFCE design ''regression'': slope of %s (n = %d), %d nuisance covariate(s)%s\n', ...
-                                groupnames{wh_int_tfce}, numel(x_tfce), size(covs_tfce,2), ...
-                                repmat([': ' strjoin(groupnames(idx_nuisance), ', ')], 1, size(covs_tfce,2) > 0));
+                            if numel(wh_int_tfce) > 1
+                                fprintf('\nTFCE for each of %d effects of interest in turn: %s\n', numel(wh_int_tfce), strjoin(groupnames(wh_int_tfce), ', '));
+                            end
                             
-                            switch tfce_sidedness
+                            for r_tfce = 1:numel(wh_int_tfce)
                                 
-                                case 'two'
-                                    
-                                    [tfce_dat,tfce_stat_img,tfce_info] = group_tfce_from_subject_maps(cat_obj_tfce,'regression',x_tfce,covs_tfce,perm_n_tfce,'seed',tfce_seed,'sidedness',tfce_sidedness);
-                                    
-                                case 'one'
-                                    
-                                    [tfce_dat,tfce_stat_img,tfce_info] = group_tfce_from_subject_maps(cat_obj_tfce,'regression',x_tfce,covs_tfce,perm_n_tfce,'seed',tfce_seed,'sidedness',tfce_sidedness,'tail',tfce_tail);
-                                    
+                                x_tfce = double(cat_obj.X(:, wh_int_tfce(r_tfce)));
+                                idx_cov_tfce = idx_nuisance;
+                                idx_cov_tfce(wh_int_tfce) = true;
+                                idx_cov_tfce(wh_int_tfce(r_tfce)) = false;
+                                covs_tfce = double(cat_obj.X(:, idx_cov_tfce));
+                                fprintf('\nTFCE design ''regression'': slope of %s (n = %d, %s), %d covariate(s)%s\n', ...
+                                    groupnames{wh_int_tfce(r_tfce)}, numel(x_tfce), ...
+                                    repmat('binary', 1, numel(unique(x_tfce)) == 2), size(covs_tfce,2), ...
+                                    repmat([': ' strjoin(groupnames(idx_cov_tfce), ', ')], 1, size(covs_tfce,2) > 0));
+                                
+                                tfce_args = {'seed', tfce_seed, 'sidedness', tfce_sidedness};
+                                if strcmp(tfce_sidedness, 'one'), tfce_args = [tfce_args {'tail', tfce_tail}]; end %#ok<AGROW>
+                                [tfce_dat, tfce_stat_img, tfce_info] = group_tfce_from_subject_maps(cat_obj_tfce, 'regression', x_tfce, covs_tfce, perm_n_tfce, tfce_args{:});
+                                tfce_runs(r_tfce) = struct('regressor', groupnames{wh_int_tfce(r_tfce)}, ...
+                                    'tfce_dat', tfce_dat, 'tfce_stat_img', tfce_stat_img, 'tfce_info', tfce_info);
+                                
                             end
                             
                         end
                         
-                        clear wh_int_tfce x_tfce covs_tfce
+                        clear wh_int_tfce x_tfce covs_tfce idx_cov_tfce r_tfce tfce_args
                         
                     end
                     
             end % switch design_matrix_type
             
             if tfce_done_c
-            
-                tfce_regression_stats.tfce_dat = tfce_dat;
-                tfce_regression_stats.tfce_stat_img = tfce_stat_img;
-                tfce_regression_stats.tfce_info = tfce_info;
-
-                fprintf('\nMaximum real TFCE = %g\n',tfce_info.TFCE_real_max);
-                fprintf('\nMaximum null TFCE = %g\n',max(tfce_info.TFCE_null_max));
-                fprintf('\nGlobal TFCE p-value = %g\n',tfce_info.p_TFCE_global);
+                
+                % one TFCE map from the other branches: regressor '' means the
+                % effect(s) of interest of the design, as before v9.7
+                if isempty(tfce_runs)
+                    tfce_runs = struct('regressor', '', 'tfce_dat', tfce_dat, 'tfce_stat_img', tfce_stat_img, 'tfce_info', tfce_info);
+                end
+                
+                % a struct ARRAY when there are several effects of interest; c2a
+                % and c2i read element r and its .regressor
+                tfce_regression_stats = tfce_runs;
+                
+                for r_tfce = 1:numel(tfce_runs)
+                    if ~isempty(tfce_runs(r_tfce).regressor)
+                        fprintf('\nTFCE, %s:', tfce_runs(r_tfce).regressor);
+                    end
+                    fprintf('\nMaximum real TFCE = %g\n',tfce_runs(r_tfce).tfce_info.TFCE_real_max);
+                    fprintf('\nMaximum null TFCE = %g\n',max(tfce_runs(r_tfce).tfce_info.TFCE_null_max));
+                    fprintf('\nGlobal TFCE p-value = %g\n',tfce_runs(r_tfce).tfce_info.p_TFCE_global);
+                end
+                clear r_tfce tfce_runs
             
             end
                     
@@ -2674,6 +2714,15 @@ for c = 1:kc
         end
         
         if tfce_done_c
+          
+          for r_tfce = 1:numel(tfce_regression_stats)   % v9.7: one map per effect of interest
+            
+            tfce_stat_img = tfce_regression_stats(r_tfce).tfce_stat_img;
+            tfce_dat = tfce_regression_stats(r_tfce).tfce_dat;
+            tfce_reg_label = tfce_regression_stats(r_tfce).regressor;
+            if isempty(tfce_reg_label)
+                tfce_reg_label = strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), ', ');
+            end
             
             fprintf('\n\n');
             printhdr('Plotting voxel-wise TFCE GLM results');
@@ -2682,8 +2731,8 @@ for c = 1:kc
             tfce_stat_img_thr_unc_05 = threshold(tfce_stat_img,0.05,'unc');
             tfce_dat_thr_unc_05 = thresholded_fmri_data_from_statistic_image(tfce_stat_img_thr_unc_05,tfce_dat.dat,combined_atlas,0.05,'tfce','unc',0);
             
-            tfce_regression_stats.tfce_stat_img_thr_unc_05 = tfce_stat_img_thr_unc_05;
-            tfce_regression_stats.tfce_dat_thr_unc_05 = tfce_dat_thr_unc_05;
+            tfce_regression_stats(r_tfce).tfce_stat_img_thr_unc_05 = tfce_stat_img_thr_unc_05;
+            tfce_regression_stats(r_tfce).tfce_dat_thr_unc_05 = tfce_dat_thr_unc_05;
             
                 if exist('maskname_short','var')
                     tfce_dat_thr_unc_05 = apply_mask(tfce_dat_thr_unc_05, glmmask);
@@ -2705,13 +2754,13 @@ for c = 1:kc
                         
                         if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
                             
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < 0.05, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', regression_stats.analysis_name, strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), ', '), strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_nuisance)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_05_unc_montage_%s_nuisance_%s_%s_%s', regression_stats.analysis_name, strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), '_'), strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_nuisance)), '_'), mask_string, scaling_string);
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < 0.05, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', regression_stats.analysis_name, tfce_reg_label, strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_nuisance)), ', '), mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_05_unc_montage_%s_nuisance_%s_%s_%s', regression_stats.analysis_name, strrep(tfce_reg_label, ', ', '_'), strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_nuisance)), '_'), mask_string, scaling_string);
                             
                         else
                         
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < 0.05, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', regression_stats.analysis_name, strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_05_unc_montage_%s_%s_%s', regression_stats.analysis_name, strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), '_'), mask_string, scaling_string);
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < 0.05, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', regression_stats.analysis_name, tfce_reg_label, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_05_unc_montage_%s_%s_%s', regression_stats.analysis_name, strrep(tfce_reg_label, ', ', '_'), mask_string, scaling_string);
                             
                         end
                         
@@ -2726,13 +2775,16 @@ for c = 1:kc
             figure;
 
             o2 = montage(tfce_dat_thr_unc_05,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
-            o2 = title_montage(o2, 5, ['tfce ' regression_stats.analysis_name ' ' strjoin(cellstr(regression_stats.variable_names(regression_stats.wh_interest)), ', ') ' ' mask_string ' ' scaling_string]);
+            o2 = title_montage(o2, 5, ['tfce ' regression_stats.analysis_name ' ' tfce_reg_label ' ' mask_string ' ' scaling_string]);
             set(gcf, 'Tag', figtitle); plugin_set_figure_size;
             drawnow, snapnow;
                 if save_figures_glm
                     plugin_save_figure;
                 end
             clear o2, clear figtitle
+            
+          end % for r_tfce
+          clear r_tfce tfce_reg_label
             
         end
 

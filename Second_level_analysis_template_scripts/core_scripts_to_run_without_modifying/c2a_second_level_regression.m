@@ -218,10 +218,18 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v8.8
+% c2a_second_level_regression.m         v8.9
 %
 % last modified: 2026/12/16
 %
+% v8.9  One TFCE report per effect of interest. prep_3a v9.7 stores a struct
+%       array in tfce_regression_stats_results{c} when a 'custom' design
+%       without grouping factor has several regressors of interest (e.g. two
+%       patient groups dummy-coded against healthy controls); each element
+%       is reported in turn, titled with its .regressor, and its thresholded
+%       maps and region output are saved in {c}{r}. A single TFCE map is
+%       reported and saved exactly as before. The TFCE preparation (FWE p,
+%       masking) moved from before the GLM display into that loop.
 % v8.8  One-sample designs with doTFCE crashed in the TFCE display
 %       ("Unrecognized function or variable 'groupnames_string'"): the
 %       'onesample' branches used groupnames_string, which only prep_3a
@@ -881,94 +889,6 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                 c, analysisname);
         end
         
-        if has_tfce_c
-            
-            tfce_stat_img = tfce_results{c}.tfce_stat_img;  % NOTE: unthresholded and unmasked
-            tfce_dat = tfce_results{c}.tfce_dat;
-            
-            % WHICH TFCE CORRECTION TO REPORT
-            % -------------------------------
-            % tfce_info.p_FWE holds the max-statistic FWE-corrected p-values.
-            % They are already corrected, so they get thresholded 'unc' at
-            % p_threshold_fwe further down; running FDR on them would correct
-            % twice. The swap of .p happens HERE, before apply_mask, because
-            % p_FWE is indexed over the unmasked voxel list - masking first
-            % would misalign the two.
-            
-            if ~exist('tfce_correction','var') || isempty(tfce_correction)
-                tfce_correction = 'fwe';
-            end
-            
-            if ~exist('p_threshold_fwe','var') || isempty(p_threshold_fwe)
-                p_threshold_fwe = 0.05;
-            end
-            
-            % p_FWE was added to group_tfce_from_subject_maps only recently, so
-            % results generated before that carry none. It is fully recoverable
-            % from what they DO store - the observed TFCE map and the
-            % max-statistic null - so recompute it rather than force a rerun of
-            % the permutations, which is by far the most expensive step here.
-            
-            tfce_p_fwe = [];
-            
-            if isfield(tfce_results{c},'tfce_info')
-                
-                if isfield(tfce_results{c}.tfce_info,'p_FWE') && ~isempty(tfce_results{c}.tfce_info.p_FWE)
-                    
-                    tfce_p_fwe = tfce_results{c}.tfce_info.p_FWE;
-                    
-                elseif all(isfield(tfce_results{c}.tfce_info,{'TFCE_real','TFCE_null_max'}))
-                    
-                    n_perm_saved = numel(tfce_results{c}.tfce_info.TFCE_null_max);
-                    
-                    fprintf(['\nNOTE: no p_FWE stored for contrast %d - these TFCE results predate the FWE\n' ...
-                             'implementation. Recomputing it from the saved max-statistic null:\n' ...
-                             '%d permutations, so the finest attainable p is %.4f.\n\n'], ...
-                             c, n_perm_saved, 1/(n_perm_saved+1));
-                    
-                    tfce_p_fwe = tfce_fwe_from_null(tfce_results{c}.tfce_info.TFCE_real, ...
-                                                    tfce_results{c}.tfce_info.TFCE_null_max);
-                    
-                end
-                
-            end
-            
-            has_p_fwe = ~isempty(tfce_p_fwe);
-            
-            if ~has_p_fwe && ~strcmpi(tfce_correction,'fdr')
-                warning('c2a:noTFCEfwe', ...
-                    ['contrast %d carries neither p_FWE nor the max-statistic null needed to\n' ...
-                     'recompute it, so FWE is unavailable. Reporting FDR instead.'], c);
-                tfce_correction = 'fdr';
-            end
-            
-            tfce_stat_img_fwe = [];
-            
-            if has_p_fwe
-                % swap uncorrected for FWE-corrected p BEFORE masking, so the p
-                % vector and the image voxels stay aligned
-                tfce_stat_img_fwe = tfce_stat_img;
-                tfce_stat_img_fwe.p = tfce_p_fwe;
-            end
-            
-            if apply_mask_before_fdr
-                
-                tfce_stat_img = apply_mask(tfce_stat_img, glmmask);
-                
-                if ~isempty(tfce_stat_img_fwe)
-                    tfce_stat_img_fwe = apply_mask(tfce_stat_img_fwe, glmmask);
-                end
-                
-                % Lukas' original code
-                % causes mismatch in length of .dat fields between 
-                % tfce_stat_img and tfce_dat in some cases, for unknown reasons
-                
-%                 tfce_dat = apply_mask(tfce_dat, glmmask);
-                
-            end
-            
-        end
-    
     fprintf('\n\n');
     printhdr(['CONTRAST #', num2str(c), ': ', upper(analysisname)]);
     fprintf('\n\n');
@@ -1403,321 +1323,222 @@ for c = 1:size(results, 2) % number of contrasts or conditions
     
     
     if has_tfce_c
+      
+      % v8.9: tfce_results{c} is a struct ARRAY when prep_3a (v9.7) computed one
+      % TFCE map per effect of interest (a 'custom' design without grouping
+      % factor and several regressors of interest, e.g. two groups each against
+      % a reference group). Each element is reported in turn, labelled by its
+      % .regressor; its region output goes to {c}{r}. A single map (every other
+      % design, and results from before v9.7) is reported and saved as before.
+      n_tfce_c = numel(tfce_results{c});
+      tfce_regressor_label_c = tfce_regressor_label;
+      
+      for r_tfce = 1:n_tfce_c
         
-        % BETWEEN-SUBJECT REGRESSORS or INTERCEPT: TFCE, CORRECTED
-        % --------------------------------------------------------
-        % Both corrections are thresholded and saved; only the one named by
-        % tfce_correction gets montages and region tables below.
-        
-        tfce_stat_img_thr_fdr = threshold(tfce_stat_img, q_threshold_glm, 'fdr', 'k', k_threshold_tfce);
-        
-        if ~isempty(tfce_stat_img_fwe)
-            tfce_stat_img_thr_fwe = threshold(tfce_stat_img_fwe, p_threshold_fwe, 'unc', 'k', k_threshold_tfce);
-        else
-            tfce_stat_img_thr_fwe = [];
+        tfce_res_r = tfce_results{c}(r_tfce);
+        tfce_regressor_label = tfce_regressor_label_c;
+        if isfield(tfce_res_r, 'regressor') && ~isempty(tfce_res_r.regressor)
+            tfce_regressor_label = tfce_res_r.regressor;
+        end
+        if n_tfce_c > 1
+            fprintf('\n\nTFCE MAP %d OF %d: %s\n', r_tfce, n_tfce_c, tfce_regressor_label);
         end
         
-        switch lower(tfce_correction)
             
-            case 'fwe'
-                tfce_stat_img_thr_corr = tfce_stat_img_thr_fwe;
-                tfce_corr_label        = 'FWE';
-                tfce_corr_thresh       = p_threshold_fwe;
+                tfce_stat_img = tfce_res_r.tfce_stat_img;  % NOTE: unthresholded and unmasked
+                tfce_dat = tfce_res_r.tfce_dat;
+            
+                % WHICH TFCE CORRECTION TO REPORT
+                % -------------------------------
+                % tfce_info.p_FWE holds the max-statistic FWE-corrected p-values.
+                % They are already corrected, so they get thresholded 'unc' at
+                % p_threshold_fwe further down; running FDR on them would correct
+                % twice. The swap of .p happens HERE, before apply_mask, because
+                % p_FWE is indexed over the unmasked voxel list - masking first
+                % would misalign the two.
+            
+                if ~exist('tfce_correction','var') || isempty(tfce_correction)
+                    tfce_correction = 'fwe';
+                end
+            
+                if ~exist('p_threshold_fwe','var') || isempty(p_threshold_fwe)
+                    p_threshold_fwe = 0.05;
+                end
+            
+                % p_FWE was added to group_tfce_from_subject_maps only recently, so
+                % results generated before that carry none. It is fully recoverable
+                % from what they DO store - the observed TFCE map and the
+                % max-statistic null - so recompute it rather than force a rerun of
+                % the permutations, which is by far the most expensive step here.
+            
+                tfce_p_fwe = [];
+            
+                if isfield(tfce_res_r,'tfce_info')
                 
-            case 'fdr'
-                tfce_stat_img_thr_corr = tfce_stat_img_thr_fdr;
-                tfce_corr_label        = 'FDR';
-                tfce_corr_thresh       = q_threshold_glm;
+                    if isfield(tfce_res_r.tfce_info,'p_FWE') && ~isempty(tfce_res_r.tfce_info.p_FWE)
+                    
+                        tfce_p_fwe = tfce_res_r.tfce_info.p_FWE;
+                    
+                    elseif all(isfield(tfce_res_r.tfce_info,{'TFCE_real','TFCE_null_max'}))
+                    
+                        n_perm_saved = numel(tfce_res_r.tfce_info.TFCE_null_max);
+                    
+                        fprintf(['\nNOTE: no p_FWE stored for contrast %d - these TFCE results predate the FWE\n' ...
+                                 'implementation. Recomputing it from the saved max-statistic null:\n' ...
+                                 '%d permutations, so the finest attainable p is %.4f.\n\n'], ...
+                                 c, n_perm_saved, 1/(n_perm_saved+1));
+                    
+                        tfce_p_fwe = tfce_fwe_from_null(tfce_res_r.tfce_info.TFCE_real, ...
+                                                        tfce_res_r.tfce_info.TFCE_null_max);
+                    
+                    end
                 
-            otherwise
-                error('unrecognized tfce_correction ''%s'', use ''fwe'' or ''fdr''', tfce_correction);
+                end
+            
+                has_p_fwe = ~isempty(tfce_p_fwe);
+            
+                if ~has_p_fwe && ~strcmpi(tfce_correction,'fdr')
+                    warning('c2a:noTFCEfwe', ...
+                        ['contrast %d carries neither p_FWE nor the max-statistic null needed to\n' ...
+                         'recompute it, so FWE is unavailable. Reporting FDR instead.'], c);
+                    tfce_correction = 'fdr';
+                end
+            
+                tfce_stat_img_fwe = [];
+            
+                if has_p_fwe
+                    % swap uncorrected for FWE-corrected p BEFORE masking, so the p
+                    % vector and the image voxels stay aligned
+                    tfce_stat_img_fwe = tfce_stat_img;
+                    tfce_stat_img_fwe.p = tfce_p_fwe;
+                end
+            
+                if apply_mask_before_fdr
                 
-        end
+                    tfce_stat_img = apply_mask(tfce_stat_img, glmmask);
+                
+                    if ~isempty(tfce_stat_img_fwe)
+                        tfce_stat_img_fwe = apply_mask(tfce_stat_img_fwe, glmmask);
+                    end
+                
+                    % Lukas' original code
+                    % causes mismatch in length of .dat fields between 
+                    % tfce_stat_img and tfce_dat in some cases, for unknown reasons
+                
+    %                 tfce_dat = apply_mask(tfce_dat, glmmask);
+                
+                end
         
-        fprintf('\n\n');
-        printhdr(sprintf('TFCE %s-CORRECTED GLM RESULTS', tfce_corr_label));
-        fprintf('\n\n');
         
-        % Lukas' original code
+            % BETWEEN-SUBJECT REGRESSORS or INTERCEPT: TFCE, CORRECTED
+            % --------------------------------------------------------
+            % Both corrections are thresholded and saved; only the one named by
+            % tfce_correction gets montages and region tables below.
         
-        % based on masked versions or tfce_stat_img and tfce_dat, 
-        % which leads to mismatched length of .dat causing 
-        % the function call to throw an error - see line 527-
+            tfce_stat_img_thr_fdr = threshold(tfce_stat_img, q_threshold_glm, 'fdr', 'k', k_threshold_tfce);
         
-%         tfce_dat_thr_fdr = thresholded_fmri_data_from_statistic_image(tfce_stat_img_thr_fdr, tfce_dat.dat, combined_atlas, q_threshold_glm, 'tfce', 'fdr', k_threshold_glm);
+            if ~isempty(tfce_stat_img_fwe)
+                tfce_stat_img_thr_fwe = threshold(tfce_stat_img_fwe, p_threshold_fwe, 'unc', 'k', k_threshold_tfce);
+            else
+                tfce_stat_img_thr_fwe = [];
+            end
+        
+            switch lower(tfce_correction)
+            
+                case 'fwe'
+                    tfce_stat_img_thr_corr = tfce_stat_img_thr_fwe;
+                    tfce_corr_label        = 'FWE';
+                    tfce_corr_thresh       = p_threshold_fwe;
+                
+                case 'fdr'
+                    tfce_stat_img_thr_corr = tfce_stat_img_thr_fdr;
+                    tfce_corr_label        = 'FDR';
+                    tfce_corr_thresh       = q_threshold_glm;
+                
+                otherwise
+                    error('unrecognized tfce_correction ''%s'', use ''fwe'' or ''fdr''', tfce_correction);
+                
+            end
+        
+            fprintf('\n\n');
+            printhdr(sprintf('TFCE %s-CORRECTED GLM RESULTS', tfce_corr_label));
+            fprintf('\n\n');
+        
+            % Lukas' original code
+        
+            % based on masked versions or tfce_stat_img and tfce_dat, 
+            % which leads to mismatched length of .dat causing 
+            % the function call to throw an error - see line 527-
+        
+    %         tfce_dat_thr_fdr = thresholded_fmri_data_from_statistic_image(tfce_stat_img_thr_fdr, tfce_dat.dat, combined_atlas, q_threshold_glm, 'tfce', 'fdr', k_threshold_glm);
 
-        % Lixin's fix (thanks!)
+            % Lixin's fix (thanks!)
         
-        if any(tfce_stat_img_thr_corr.sig(:))
+            if any(tfce_stat_img_thr_corr.sig(:))
             
-            % keep both inputs as CANLab objects so voxel-space and removed
-            % voxels information are preserved
-            tfce_dat_thr_corr = apply_mask(tfce_dat, tfce_stat_img_thr_corr);
+                % keep both inputs as CANLab objects so voxel-space and removed
+                % voxels information are preserved
+                tfce_dat_thr_corr = apply_mask(tfce_dat, tfce_stat_img_thr_corr);
             
-            if isempty(tfce_dat_thr_corr.dat)
+                if isempty(tfce_dat_thr_corr.dat)
+                    tfce_dat_thr_corr = [];
+                end
+            
+            else
+            
                 tfce_dat_thr_corr = [];
+            
             end
-            
-        else
-            
-            tfce_dat_thr_corr = [];
-            
-        end
 
 
-        if ~isempty(tfce_dat_thr_corr)
+            if ~isempty(tfce_dat_thr_corr)
         
-            % WHOLE-BRAIN MONTAGE
+                % WHOLE-BRAIN MONTAGE
 
-                switch design_matrix_type
+                    switch design_matrix_type
 
-                    case 'onesample'
+                        case 'onesample'
 
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
 
-                    case 'group'
+                        case 'group'
 
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
 
-                    case 'custom'
+                        case 'custom'
 
-                        if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
+                            if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
 
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
+                                fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
 
-                        else
+                            else
 
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
+                                fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_%s_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
 
-                        end
-
-                end
-
-            % montage() on a DATA object routes through canlab_results_fmridisplay WITHOUT
-            % create_figure, so it draws into whatever figure is current - which is the
-            % previous block's montage. Verified: after canlab_results_fmridisplay the
-            % figure count stays 1 and the axes accumulate, so the TFCE blobs landed on top
-            % of the Bayes montage and both were captured in one snapnow. Open a fresh
-            % figure first. (region montages are fine - they go through create_figure.)
-            figure;
-
-            o2 = montage(tfce_dat_thr_corr,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
-            o2 = title_montage(o2, 5, sprintf('tfce %s p < %s %s %s %s %s', tfce_corr_label, num2str(tfce_corr_thresh), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
-            set(gcf, 'Tag', figtitle); plugin_set_figure_size;
-            drawnow, snapnow;
-                if save_figures_glm
-                    plugin_save_figure;
-                end
-            clear o2, clear figtitle
-
-            % REGION MONTAGE & TABLE
-
-                switch design_matrix_type
-
-                    case 'onesample'
-
-                        fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
-
-                    case 'group'
-
-                        fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
-
-                    case 'custom'
-
-                        if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
-
-                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
-
-                        else
-
-                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
-
-                        end
-
-                end
-
-            region_tfce_corr = cell(1);
-            table_tfce_corr = cell(1);
-            table_cov_tfce_corr = cell(1);
-
-            r = region(tfce_dat_thr_corr);
-            if ~isempty(r)
-                r(cat(1, r.numVox) < k_threshold_tfce) = [];
-            end
-            % r is a region ARRAY; a scalar assignment to a property of every element
-            % is not allowed ('Assigning to N elements using a simple assignment
-            % statement is not supported'). deal distributes it over the
-            % comma-separated list. Guarded because the extent filter above can
-            % empty r, and indexing a property of an empty region array also errors.
-            if ~isempty(r)
-                [r.Z_descrip] = deal('TFCE');
-            end
-                if ~isempty(r)
-
-                    if exist('combined_atlas','var')
-
-                        [rpos, rneg, r_table] = LaBGAScore_region_table_safe(@LaBGAScore_region_table, r,'atlas_obj',combined_atlas);                                            % print results summary table, label using atlasname_glm, and split positive and negative regions
-
-                        r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
-
-                        [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
-                            r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_corr,'atlas',combined_atlas);             % print results details table with regions covered and label using atlasname_glm
-
-                    else
-
-                        [rpos, rneg, r_table] = LaBGAScore_region_table_safe(@LaBGAScore_region_table, r);                                                                       % print results summary table, label using default atlas, and split positive and negative regions
-
-                        r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
-
-                        [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
-                            r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_corr,'atlas',combined_atlas);             % print results details table with regions covered and label using default atlas
-
-                    end     
-
-                    region_tfce_corr{1} = r;
-                    table_tfce_corr{1} = r_table;
-                    table_cov_tfce_corr{1} = r_table_cov;
-
-                    % Montage of regions in table (plot and save)
-
-                    % regioncenters puts one titled panel per region on a single figure, which
-                    % stops being readable - and stops being quick - once there are many.
-                    if ~exist('max_regioncenters_montage','var') || isempty(max_regioncenters_montage), max_regioncenters_montage = 21; end
-
-                    if numel(r) < max_regioncenters_montage
-
-                    o3 = montage(r, 'regioncenters', 'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
-
-                    % Activate, name, and save figure
-                    set(gcf, 'Tag', figtitle); plugin_set_figure_size;
-                    drawnow, snapnow;
-                        if save_figures_glm
-                            plugin_save_figure;
-                        end
-                    clear o3, clear figtitle, clear j, clear r, clear rpos rneg r_cov, clear r_table*
-
-                    else
-
-                        fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(r), max_regioncenters_montage);
+                            end
 
                     end
 
-                end % conditional montage plot if there are regions to show
+                % montage() on a DATA object routes through canlab_results_fmridisplay WITHOUT
+                % create_figure, so it draws into whatever figure is current - which is the
+                % previous block's montage. Verified: after canlab_results_fmridisplay the
+                % figure count stays 1 and the axes accumulate, so the TFCE blobs landed on top
+                % of the Bayes montage and both were captured in one snapnow. Open a fresh
+                % figure first. (region montages are fine - they go through create_figure.)
+                figure;
 
-            region_objs_tfce_corr{c} = region_tfce_corr;
-            region_tables_tfce_corr{c} = table_tfce_corr;
-            region_tables_cov_tfce_corr{c} = table_cov_tfce_corr;
-            
-        else
-            
-            fprintf('No suprathreshold voxels for this contrast AT %s p < %1.4f, k = %d',tfce_corr_label, tfce_corr_thresh, k_threshold_tfce);   % k_threshold_tfce, not k_threshold_glm: the map was thresholded with k_threshold_tfce above, so reporting k_threshold_glm here mislabels the run
-            
-        end
-
-        tfce_stat_imgs_thr_fdr{c} = tfce_stat_img_thr_fdr;
-        tfce_stat_imgs_thr_fwe{c} = tfce_stat_img_thr_fwe;
-
-        % BETWEEN-SUBJECT REGRESSORS or INTERCEPT: TFCE uncorrected
-        % ---------------------------------------------------------
-            
-        fprintf('\n\n');
-        printhdr('TFCE UNCORRECTED GLM RESULTS');
-        fprintf('\n\n');
-        
-        tfce_stat_img_thr_unc = threshold(tfce_stat_img, p_threshold_glm, 'unc', 'k', k_threshold_tfce);
-        
-        % Lukas' code
-        
-        % based on masked versions or tfce_stat_img and tfce_dat, 
-        % which leads to mismatched length of .dat causing 
-        % the function call to throw an error - see line 527 -
-        
-%         tfce_dat_thr_unc = thresholded_fmri_data_from_statistic_image(tfce_stat_img_thr_unc, tfce_dat.dat, combined_atlas, p_threshold_glm, 'tfce', 'unc', k_threshold_glm);
-
-        % Lixin's fix (thanks!)
-        
-        if any(tfce_stat_img_thr_unc.sig(:))
-            
-            % keep both inputs as CANLab objects so voxel-space and removed
-            % voxels information are preserved
-            tfce_dat_thr_unc = apply_mask(tfce_dat, tfce_stat_img_thr_unc);
-            
-            if isempty(tfce_dat_thr_unc.dat)
-                tfce_dat_thr_unc = [];
-            end
-            
-        else
-            
-            tfce_dat_thr_unc = [];
-            
-        end
-
-        
-        if ~isempty(tfce_dat_thr_unc)
-        
-            % WHOLE-BRAIN MONTAGE
-
-                switch design_matrix_type
-
-                    case 'onesample'
-
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
-
-                    case 'group'
-
-                        fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                        figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
-
-                    case 'custom'
-
-                        if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
-
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
-
-                        else
-
-                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
-
-                        end
-
-                end
-
-            % montage() on a DATA object routes through canlab_results_fmridisplay WITHOUT
-            % create_figure, so it draws into whatever figure is current - which is the
-            % previous block's montage. Verified: after canlab_results_fmridisplay the
-            % figure count stays 1 and the axes accumulate, so the TFCE blobs landed on top
-            % of the Bayes montage and both were captured in one snapnow. Open a fresh
-            % figure first. (region montages are fine - they go through create_figure.)
-            figure;
-
-            o2 = montage(tfce_dat_thr_unc,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
-            % same numeric-concatenation bug that was fixed for the corrected title:
-            % p_threshold_glm is a NUMBER, so ['tfce q < ' 0.005 ...] concatenated
-            % char(0.005), a control character, not the text "0.005". Also this map is
-            % thresholded UNCORRECTED, so it is a p, not a q.
-            o2 = title_montage(o2, 5, sprintf('tfce uncorrected p < %s %s %s %s %s', num2str(p_threshold_glm), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
-            set(gcf, 'Tag', figtitle); plugin_set_figure_size;
-            drawnow, snapnow;
-                if save_figures_glm
-                    plugin_save_figure;
-                end
-            clear o2, clear figtitle
-
-            % Region tables for the UNCORRECTED TFCE map are gated: see dotables_tfce_unc
-            % above. The montage is always shown; only the table and regioncenters are
-            % skipped, and the accumulators below stay defined so the save block works.
-            if dotables_tfce_unc
+                o2 = montage(tfce_dat_thr_corr,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                o2 = title_montage(o2, 5, sprintf('tfce %s p < %s %s %s %s %s', tfce_corr_label, num2str(tfce_corr_thresh), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
+                set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+                drawnow, snapnow;
+                    if save_figures_glm
+                        plugin_save_figure;
+                    end
+                clear o2, clear figtitle
 
                 % REGION MONTAGE & TABLE
 
@@ -1725,35 +1546,35 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                         case 'onesample'
 
-                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
+                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, names_string, mask_string, scaling_string);
 
                         case 'group'
 
-                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
+                            fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
 
                         case 'custom'
 
                             if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
 
-                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
-                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
+                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
 
                             else
 
-                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), ', '), mask_string, scaling_string);
-                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_interest)), '_'), mask_string, scaling_string);
+                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT %s p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', tfce_corr_label, tfce_corr_thresh, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_%s_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, tfce_corr_thresh, tfce_corr_label, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
 
                             end
 
                     end
 
-                region_tfce_unc = cell(1);
-                table_tfce_unc = cell(1);
-                table_cov_tfce_unc = cell(1);
+                region_tfce_corr = cell(1);
+                table_tfce_corr = cell(1);
+                table_cov_tfce_corr = cell(1);
 
-                r = region(tfce_dat_thr_unc, 'noverbose');
+                r = region(tfce_dat_thr_corr);
                 if ~isempty(r)
                     r(cat(1, r.numVox) < k_threshold_tfce) = [];
                 end
@@ -1774,7 +1595,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                             r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
 
                             [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
-                                r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_unc,'atlas',combined_atlas);             % print results details table with regions covered and label using atlasname_glm
+                                r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_corr,'atlas',combined_atlas);             % print results details table with regions covered and label using atlasname_glm
 
                         else
 
@@ -1783,13 +1604,13 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                             r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
 
                             [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
-                                r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_unc,'atlas',combined_atlas);             % print results details table with regions covered and label using default atlas
+                                r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_corr,'atlas',combined_atlas);             % print results details table with regions covered and label using default atlas
 
                         end     
 
-                        region_tfce_unc{1} = r;
-                        table_tfce_unc{1} = r_table;
-                        table_cov_tfce_unc{1} = r_table_cov;
+                        region_tfce_corr{1} = r;
+                        table_tfce_corr{1} = r_table;
+                        table_cov_tfce_corr{1} = r_table_cov;
 
                         % Montage of regions in table (plot and save)
 
@@ -1807,7 +1628,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                             if save_figures_glm
                                 plugin_save_figure;
                             end
-                        clear o3, clear figtitle, clear j, clear tj, clear r, clear rpos rneg r_cov, clear r_table*
+                        clear o3, clear figtitle, clear j, clear r, clear rpos rneg r_cov, clear r_table*
 
                         else
 
@@ -1817,19 +1638,228 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                     end % conditional montage plot if there are regions to show
 
-
+                if n_tfce_c == 1, region_objs_tfce_corr{c} = region_tfce_corr; else, region_objs_tfce_corr{c}{r_tfce} = region_tfce_corr; end
+                if n_tfce_c == 1, region_tables_tfce_corr{c} = table_tfce_corr; else, region_tables_tfce_corr{c}{r_tfce} = table_tfce_corr; end
+                if n_tfce_c == 1, region_tables_cov_tfce_corr{c} = table_cov_tfce_corr; else, region_tables_cov_tfce_corr{c}{r_tfce} = table_cov_tfce_corr; end
+            
             else
-
-                region_tfce_unc = cell(1); table_tfce_unc = cell(1); table_cov_tfce_unc = cell(1);
-                fprintf('\nregion table for the uncorrected TFCE map skipped (dotables_tfce_unc = false)\n\n');
-
+            
+                fprintf('No suprathreshold voxels for this contrast AT %s p < %1.4f, k = %d',tfce_corr_label, tfce_corr_thresh, k_threshold_tfce);   % k_threshold_tfce, not k_threshold_glm: the map was thresholded with k_threshold_tfce above, so reporting k_threshold_glm here mislabels the run
+            
             end
 
-            region_objs_tfce_unc{c} = region_tfce_unc;
-            region_tables_tfce_unc{c} = table_tfce_unc;
-            region_tables_cov_tfce_unc{c} = table_cov_tfce_unc;
+            if n_tfce_c == 1, tfce_stat_imgs_thr_fdr{c} = tfce_stat_img_thr_fdr; else, tfce_stat_imgs_thr_fdr{c}{r_tfce} = tfce_stat_img_thr_fdr; end
+            if n_tfce_c == 1, tfce_stat_imgs_thr_fwe{c} = tfce_stat_img_thr_fwe; else, tfce_stat_imgs_thr_fwe{c}{r_tfce} = tfce_stat_img_thr_fwe; end
+
+            % BETWEEN-SUBJECT REGRESSORS or INTERCEPT: TFCE uncorrected
+            % ---------------------------------------------------------
+            
+            fprintf('\n\n');
+            printhdr('TFCE UNCORRECTED GLM RESULTS');
+            fprintf('\n\n');
         
-        end % if loop TFCE unc
+            tfce_stat_img_thr_unc = threshold(tfce_stat_img, p_threshold_glm, 'unc', 'k', k_threshold_tfce);
+        
+            % Lukas' code
+        
+            % based on masked versions or tfce_stat_img and tfce_dat, 
+            % which leads to mismatched length of .dat causing 
+            % the function call to throw an error - see line 527 -
+        
+    %         tfce_dat_thr_unc = thresholded_fmri_data_from_statistic_image(tfce_stat_img_thr_unc, tfce_dat.dat, combined_atlas, p_threshold_glm, 'tfce', 'unc', k_threshold_glm);
+
+            % Lixin's fix (thanks!)
+        
+            if any(tfce_stat_img_thr_unc.sig(:))
+            
+                % keep both inputs as CANLab objects so voxel-space and removed
+                % voxels information are preserved
+                tfce_dat_thr_unc = apply_mask(tfce_dat, tfce_stat_img_thr_unc);
+            
+                if isempty(tfce_dat_thr_unc.dat)
+                    tfce_dat_thr_unc = [];
+                end
+            
+            else
+            
+                tfce_dat_thr_unc = [];
+            
+            end
+
+        
+            if ~isempty(tfce_dat_thr_unc)
+        
+                % WHOLE-BRAIN MONTAGE
+
+                    switch design_matrix_type
+
+                        case 'onesample'
+
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
+
+                        case 'group'
+
+                            fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                            figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
+
+                        case 'custom'
+
+                            if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
+
+                                fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
+
+                            else
+
+                                fprintf ('\nMONTAGE VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_montage_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
+
+                            end
+
+                    end
+
+                % montage() on a DATA object routes through canlab_results_fmridisplay WITHOUT
+                % create_figure, so it draws into whatever figure is current - which is the
+                % previous block's montage. Verified: after canlab_results_fmridisplay the
+                % figure count stays 1 and the axes accumulate, so the TFCE blobs landed on top
+                % of the Bayes montage and both were captured in one snapnow. Open a fresh
+                % figure first. (region montages are fine - they go through create_figure.)
+                figure;
+
+                o2 = montage(tfce_dat_thr_unc,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                % same numeric-concatenation bug that was fixed for the corrected title:
+                % p_threshold_glm is a NUMBER, so ['tfce q < ' 0.005 ...] concatenated
+                % char(0.005), a control character, not the text "0.005". Also this map is
+                % thresholded UNCORRECTED, so it is a p, not a q.
+                o2 = title_montage(o2, 5, sprintf('tfce uncorrected p < %s %s %s %s %s', num2str(p_threshold_glm), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
+                set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+                drawnow, snapnow;
+                    if save_figures_glm
+                        plugin_save_figure;
+                    end
+                clear o2, clear figtitle
+
+                % Region tables for the UNCORRECTED TFCE map are gated: see dotables_tfce_unc
+                % above. The montage is always shown; only the table and regioncenters are
+                % skipped, and the accumulators below stay defined so the save block works.
+                if dotables_tfce_unc
+
+                    % REGION MONTAGE & TABLE
+
+                        switch design_matrix_type
+
+                            case 'onesample'
+
+                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, names_string, mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, names_string, mask_string, scaling_string);
+
+                            case 'group'
+
+                                fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                                figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
+
+                            case 'custom'
+
+                                if exist('nuisance_covs','var') && ~isempty(nuisance_covs)
+
+                                    fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, NUISANCE COVARIATE(S): %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), ', '), mask_string, scaling_string);
+                                    figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_nuisance_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), strjoin(cellstr(regression_stats_results{c}.variable_names(regression_stats_results{c}.wh_nuisance)), '_'), mask_string, scaling_string);
+
+                                else
+
+                                    fprintf ('\nTABLES AND MONTAGE REGIONCENTERS VOXELWISE TFCE GLM RESULTS AT UNCORRECTED p < %1.4f, k = %d, EFFECT: %s, REGRESSOR: %s, MASK: %s, SCALING: %s\n\n', p_threshold_glm, k_threshold_tfce, regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string);
+                                    figtitle = sprintf('%s_TFCE_%1.4f_UNC_regions_%s_%s_%s', regression_stats_results{c}.analysis_name, p_threshold_glm, strrep(tfce_regressor_label, ', ', '_'), mask_string, scaling_string);
+
+                                end
+
+                        end
+
+                    region_tfce_unc = cell(1);
+                    table_tfce_unc = cell(1);
+                    table_cov_tfce_unc = cell(1);
+
+                    r = region(tfce_dat_thr_unc, 'noverbose');
+                    if ~isempty(r)
+                        r(cat(1, r.numVox) < k_threshold_tfce) = [];
+                    end
+                    % r is a region ARRAY; a scalar assignment to a property of every element
+                    % is not allowed ('Assigning to N elements using a simple assignment
+                    % statement is not supported'). deal distributes it over the
+                    % comma-separated list. Guarded because the extent filter above can
+                    % empty r, and indexing a property of an empty region array also errors.
+                    if ~isempty(r)
+                        [r.Z_descrip] = deal('TFCE');
+                    end
+                        if ~isempty(r)
+
+                            if exist('combined_atlas','var')
+
+                                [rpos, rneg, r_table] = LaBGAScore_region_table_safe(@LaBGAScore_region_table, r,'atlas_obj',combined_atlas);                                            % print results summary table, label using atlasname_glm, and split positive and negative regions
+
+                                r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
+
+                                [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
+                                    r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_unc,'atlas',combined_atlas);             % print results details table with regions covered and label using atlasname_glm
+
+                            else
+
+                                [rpos, rneg, r_table] = LaBGAScore_region_table_safe(@LaBGAScore_region_table, r);                                                                       % print results summary table, label using default atlas, and split positive and negative regions
+
+                                r = [rpos rneg];                                                                                        % re-concatenate positive and negative regions into one region object
+
+                                [r_table_cov_pos, r_table_cov_neg, r_cov, r_table_cov_excl, ~, ~, ...
+                                    r_table_cov] = table_of_atlas_regions_covered(tfce_dat_thr_unc,'atlas',combined_atlas);             % print results details table with regions covered and label using default atlas
+
+                            end     
+
+                            region_tfce_unc{1} = r;
+                            table_tfce_unc{1} = r_table;
+                            table_cov_tfce_unc{1} = r_table_cov;
+
+                            % Montage of regions in table (plot and save)
+
+                            % regioncenters puts one titled panel per region on a single figure, which
+                            % stops being readable - and stops being quick - once there are many.
+                            if ~exist('max_regioncenters_montage','var') || isempty(max_regioncenters_montage), max_regioncenters_montage = 21; end
+
+                            if numel(r) < max_regioncenters_montage
+
+                            o3 = montage(r, 'regioncenters', 'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+
+                            % Activate, name, and save figure
+                            set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+                            drawnow, snapnow;
+                                if save_figures_glm
+                                    plugin_save_figure;
+                                end
+                            clear o3, clear figtitle, clear j, clear tj, clear r, clear rpos rneg r_cov, clear r_table*
+
+                            else
+
+                                fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(r), max_regioncenters_montage);
+
+                            end
+
+                        end % conditional montage plot if there are regions to show
+
+
+                else
+
+                    region_tfce_unc = cell(1); table_tfce_unc = cell(1); table_cov_tfce_unc = cell(1);
+                    fprintf('\nregion table for the uncorrected TFCE map skipped (dotables_tfce_unc = false)\n\n');
+
+                end
+
+                if n_tfce_c == 1, region_objs_tfce_unc{c} = region_tfce_unc; else, region_objs_tfce_unc{c}{r_tfce} = region_tfce_unc; end
+                if n_tfce_c == 1, region_tables_tfce_unc{c} = table_tfce_unc; else, region_tables_tfce_unc{c}{r_tfce} = table_tfce_unc; end
+                if n_tfce_c == 1, region_tables_cov_tfce_unc{c} = table_cov_tfce_unc; else, region_tables_cov_tfce_unc{c}{r_tfce} = table_cov_tfce_unc; end
+        
+            end % if loop TFCE unc
+        
+      end % for r_tfce
+      tfce_regressor_label = tfce_regressor_label_c;
+      clear r_tfce n_tfce_c tfce_res_r tfce_regressor_label_c
         
     end % if loop TFCE
         

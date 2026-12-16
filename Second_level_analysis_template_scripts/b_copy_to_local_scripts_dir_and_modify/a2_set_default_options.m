@@ -40,7 +40,7 @@
 %
 % -------------------------------------------------------------------------
 %
-% a2_set_default_options.m         v7.3
+% a2_set_default_options.m         v7.4
 %
 % last modified: 2026/12/16
 %
@@ -342,12 +342,15 @@ dobootstrap_mvpa_reg_cov = false;                                % default false
 
 dc_mode = 'within_groups';                                      % 'within_groups': the contrast within each of two groups of THIS model, from one
                                                                     % cell-means GLM with dc_covs centred at the whole-sample mean (TFCE per group if doTFCE);
+                                                                    % 'vs_reference': two groups each against dc_ref_level (shared reference group), conjunction only
                                                                     % 'two_results': image dc_image_idx(k) of regression_stats_results{c}.t in dc_results_files{k}
 dc_cons = [];                                                   % contrast indices to run; [] = all
 dc_group_var = 'group';                                         % within_groups: column of DAT.BETWEENPERSON.contrasts{c} with the group code
 dc_group_levels = [1 -1];                                       % within_groups: the two group codes
 dc_group_labels = {'group +1','group -1'};                      % within_groups: their names
-dc_covs = {};                                                   % within_groups: covariates, centred at the WHOLE-SAMPLE mean so both group maps share one reference point; usually = nuisance_covs
+dc_ref_level = [];                                              % vs_reference: code of the reference group in dc_group_var (e.g. 0 for HC)
+dc_ref_label = 'reference';                                     % vs_reference: its name
+dc_covs = {};                                                   % within_groups / vs_reference: covariates, centred at the WHOLE-SAMPLE mean so both group maps share one reference point; usually = nuisance_covs
 dc_results_files = {};                                          % two_results: {file1, file2}, full paths of prep_3a results files
 dc_image_idx = [1 1];                                           % two_results: image index in regression_stats_results{c}.t of each file
 dc_labels = {'map 1','map 2'};                                  % two_results: names of the two maps

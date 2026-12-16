@@ -43,6 +43,31 @@
 %   group the effect is negligible. Without covariates this is exactly a
 %   one-sample TFCE per group.
 %
+% 'vs_reference'
+%   The two maps are the effect of each contrast in each of two groups
+%   AGAINST A THIRD, REFERENCE group of the same model, e.g. IBS - HC and
+%   CFS - HC with one shared healthy-control group. One GLM:
+%
+%       Y ~ 1 + [group1 indicator, group2 indicator, covariates]
+%
+%   with the reference group as intercept, so the two indicator slopes are
+%   group1 - reference and group2 - reference at the same covariate values.
+%   t-maps follow dorobust. TFCE (doTFCE): design 'regression' of
+%   group_tfce_from_subject_maps for each indicator in turn, with the other
+%   indicator and the covariates as Freedman-Lane covariates - the OLS t of
+%   that slope in the full design.
+%
+%   ONLY THE CONJUNCTION IS REPORTED. Both maps subtract the SAME reference
+%   mean, so they are positively correlated even when the two groups share
+%   nothing (r = 1/n_ref / sqrt((1/n1 + 1/n_ref)(1/n2 + 1/n_ref)), printed),
+%   and a chance deviation of the reference group shows up in both maps.
+%   Dice then overstates the overlap and has no valid null here, so it is
+%   neither printed nor saved. The conjunction test (minimum statistic
+%   against the conjunction null) remains valid under any dependence between
+%   the two maps; read a conjunction voxel as "both groups differ from the
+%   reference in the same direction", keeping in mind that a reference-group
+%   deviation produces exactly that pattern too.
+%
 % 'two_results'
 %   The two maps are taken from two existing prep_3a results files
 %   (dc_results_files), image dc_image_idx(k) of regression_stats_results{c}.t
@@ -68,10 +93,12 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2i_dice_conjunction.m         v1.1
+% c2i_dice_conjunction.m         v1.2
 %
 % last modified: 2026/12/16
 %
+% v1.2  dc_mode 'vs_reference': two groups each against a shared reference
+%       group (conjunction only; see above)
 % v1.1  conjunction region tables labelled with atlasname_glm at
 %       atlas_granularity, as c2a (v1.0 used CANlab's default atlas)
 % v1.0  first version
@@ -80,13 +107,16 @@
 %
 % OPTIONS (set in a2_set_default_options; guarded defaults below)
 %
-% * dc_mode            'within_groups' (default) or 'two_results'
+% * dc_mode            'within_groups' (default), 'vs_reference' or 'two_results'
 % * dc_cons            contrast indices to run; [] = all
 % * dc_group_var       within_groups: column of DAT.BETWEENPERSON.contrasts{c}
 %                      holding the group code (default 'group')
 % * dc_group_levels    the two codes, default [1 -1]
 % * dc_group_labels    their names, default {'group +1','group -1'}
-% * dc_covs            within_groups: covariates in the cell-means GLM, centred
+% * dc_ref_level       vs_reference: the code of the reference group in
+%                      dc_group_var (no default)
+% * dc_ref_label       vs_reference: its name, default 'reference'
+% * dc_covs            within_groups / vs_reference: covariates in the cell-means GLM, centred
 %                      at the whole-sample mean (default: nuisance_covs)
 % * dc_results_files   two_results: {file1, file2}, full paths
 % * dc_image_idx       two_results: [i1 i2], image of regression_stats_results{c}.t
@@ -141,6 +171,8 @@ if ~exist('dc_cons','var'),                                       dc_cons = []; 
 if ~exist('dc_group_var','var') || isempty(dc_group_var),       dc_group_var = 'group'; end
 if ~exist('dc_group_levels','var') || isempty(dc_group_levels), dc_group_levels = [1 -1]; end
 if ~exist('dc_group_labels','var') || isempty(dc_group_labels), dc_group_labels = {'group +1','group -1'}; end
+if ~exist('dc_ref_level','var'),                                  dc_ref_level = []; end
+if ~exist('dc_ref_label','var') || isempty(dc_ref_label),       dc_ref_label = 'reference'; end
 if ~exist('dc_covs','var')
     if exist('nuisance_covs','var'), dc_covs = nuisance_covs; else, dc_covs = {}; end
 end
@@ -170,11 +202,14 @@ if ischar(dc_covs), dc_covs = {dc_covs}; end
 %% CHECK OPTIONS, SCALING AND MASK
 % -------------------------------------------------------------------------
 
-if ~ismember(dc_mode, {'within_groups','two_results'})
-    error('\ndc_mode must be ''within_groups'' or ''two_results'', not ''%s''\n', dc_mode);
+if ~ismember(dc_mode, {'within_groups','vs_reference','two_results'})
+    error('\ndc_mode must be ''within_groups'', ''vs_reference'' or ''two_results'', not ''%s''\n', dc_mode);
 end
-if strcmp(dc_mode,'within_groups') && numel(dc_group_levels) ~= 2
+if ismember(dc_mode, {'within_groups','vs_reference'}) && numel(dc_group_levels) ~= 2
     error('\ndc_group_levels must hold exactly two group codes\n');
+end
+if strcmp(dc_mode,'vs_reference') && (numel(dc_ref_level) ~= 1 || ismember(dc_ref_level, dc_group_levels))
+    error('\ndc_mode ''vs_reference'' needs dc_ref_level: ONE group code, not one of dc_group_levels\n');
 end
 if strcmp(dc_mode,'two_results') && numel(dc_results_files) ~= 2
     error('\ndc_mode ''two_results'' needs dc_results_files = {file1, file2}\n');
@@ -236,7 +271,7 @@ fprintf('thresholds: unc p %s; FDR q %s; TFCE p_FWE %s; proportional %s\n\n', ..
 
 load(fullfile(resultsdir, 'image_names_and_setup.mat'), 'DAT');
 
-if strcmp(dc_mode, 'within_groups')
+if ismember(dc_mode, {'within_groups','vs_reference'})
     if ~exist('contrast_objects_tag','var'), contrast_objects_tag = ''; end
     load(fullfile(resultsdir, ['contrast_data_objects' contrast_objects_tag '.mat']));
     switch myscaling_glm
@@ -277,9 +312,10 @@ for c = dc_cons
 
     switch dc_mode
 
-        case 'within_groups'
+        case {'within_groups','vs_reference'}
 
-            % DESIGN: cell-means GLM with whole-sample-centred covariates
+            % DESIGN: cell-means GLM (within_groups) or reference-coded GLM
+            % (vs_reference), covariates centred at the whole-sample mean
             % ------------------------------------------------------------
             T = DAT.BETWEENPERSON.(mygroupnamefield){c};
             if ~ismember(dc_group_var, T.Properties.VariableNames)
@@ -298,7 +334,9 @@ for c = dc_cons
             g = T.(dc_group_var);
             covmat = zeros(height(T), 0);
             if ~isempty(dc_covs), covmat = table2array(T(:, dc_covs)); end
-            keep = ismember(g, dc_group_levels) & all(isfinite(covmat), 2);
+            levels_keep = dc_group_levels;
+            if strcmp(dc_mode, 'vs_reference'), levels_keep = [dc_group_levels(:)' dc_ref_level]; end
+            keep = ismember(g, levels_keep) & all(isfinite(covmat), 2);
             if any(~keep)
                 fprintf('%d image(s) dropped: group not in dc_group_levels or a covariate missing\n', sum(~keep));
                 obj = get_wh_image(obj, find(keep));
@@ -307,11 +345,21 @@ for c = dc_cons
             inA = g == dc_group_levels(1); inB = g == dc_group_levels(2);
             covc = covmat - mean(covmat, 1);      % centred at the WHOLE-SAMPLE mean
             X = [double(inA) double(inB) covc];
-            names = [{['mean_' matlab.lang.makeValidName(dc_group_labels{1})], ['mean_' matlab.lang.makeValidName(dc_group_labels{2})]}, dc_covs(:)'];
-            labels = dc_group_labels;
-
-            fprintf('%s: n = %d; %s: n = %d; covariates (centred at the whole-sample mean): %s\n', ...
-                labels{1}, sum(inA), labels{2}, sum(inB), strjoin([dc_covs(:)' {''}], ' '));
+            if strcmp(dc_mode, 'within_groups')
+                names = [{['mean_' matlab.lang.makeValidName(dc_group_labels{1})], ['mean_' matlab.lang.makeValidName(dc_group_labels{2})]}, dc_covs(:)'];
+                labels = dc_group_labels;
+                fprintf('%s: n = %d; %s: n = %d; covariates (centred at the whole-sample mean): %s\n', ...
+                    labels{1}, sum(inA), labels{2}, sum(inB), strjoin([dc_covs(:)' {''}], ' '));
+            else
+                inR = g == dc_ref_level;
+                names = [{matlab.lang.makeValidName([dc_group_labels{1} '_vs_' dc_ref_label]), matlab.lang.makeValidName([dc_group_labels{2} '_vs_' dc_ref_label])}, dc_covs(:)'];
+                labels = {[dc_group_labels{1} ' - ' dc_ref_label], [dc_group_labels{2} ' - ' dc_ref_label]};
+                r_shared = (1/sum(inR)) / sqrt((1/sum(inA) + 1/sum(inR)) * (1/sum(inB) + 1/sum(inR)));
+                fprintf('%s: n = %d; %s: n = %d; reference %s: n = %d; covariates: %s\n', ...
+                    dc_group_labels{1}, sum(inA), dc_group_labels{2}, sum(inB), dc_ref_label, sum(inR), strjoin([dc_covs(:)' {''}], ' '));
+                fprintf(['Correlation between the two maps under the null, from the shared reference group: r = %.2f.\n' ...
+                         'Only the conjunction is reported (see header).\n'], r_shared);
+            end
             for k = 1:numel(dc_covs)
                 fprintf('  %s: mean %.3f overall, %.3f in %s, %.3f in %s\n', dc_covs{k}, ...
                     mean(covmat(:, k)), mean(covmat(inA, k)), labels{1}, mean(covmat(inB, k)), labels{2});
@@ -329,13 +377,40 @@ for c = dc_cons
             % T-MAPS (robust or OLS, following dorobust)
             obj.X = X;
             if dorobust, robuststring = 'robust'; else, robuststring = 'norobust'; end
-            rs = regress(obj, 1, 'unc', robuststring, 'analysis_name', DAT.contrastnames{c}, ...
-                'variable_names', names, 'nointercept', 'nodisplay');
+            if strcmp(dc_mode, 'within_groups')
+                rs = regress(obj, 1, 'unc', robuststring, 'analysis_name', DAT.contrastnames{c}, ...
+                    'variable_names', names, 'nointercept', 'nodisplay');
+            else
+                rs = regress(obj, 1, 'unc', robuststring, 'analysis_name', DAT.contrastnames{c}, ...
+                    'variable_names', names, 'nodisplay');   % intercept = reference group
+            end
             tA = get_wh_image(rs.t, 1);
             tB = get_wh_image(rs.t, 2);
 
-            % TFCE PER GROUP on covariate-adjusted images (see header)
-            if doTFCE
+            % TFCE PER GROUP on covariate-adjusted images (within_groups), or per
+            % group-vs-reference slope, Freedman-Lane (vs_reference; see header)
+            if doTFCE && strcmp(dc_mode, 'vs_reference')
+                if ~exist('tfce_seed','var') || isempty(tfce_seed), tfce_seed = randi(2^31-1); end
+                if ~exist('tfce_sidedness','var') || isempty(tfce_sidedness), tfce_sidedness = 'two'; end
+                fprintf('\nTFCE per group vs %s: %d permutations, %s-sided, seed %d\n', dc_ref_label, perm_n_tfce, tfce_sidedness, tfce_seed);
+                LaBGAScore_smart_parallel_pool_setup;
+                fwe = cell(1, 2); tfce_info = cell(1, 2);
+                ind = {double(inA), double(inB)};
+                for k = 1:2
+                    ok = obj; ok.X = [];
+                    args = {'seed', tfce_seed, 'sidedness', tfce_sidedness};
+                    if strcmp(tfce_sidedness, 'one'), args = [args {'tail', tfce_tail}]; end %#ok<AGROW>
+                    [~, ~, info_k] = group_tfce_from_subject_maps(ok, 'regression', ind{k}, [ind{3-k} covmat], perm_n_tfce, args{:});
+                    if numel(info_k.p_FWE) ~= size(tA.dat, 1)
+                        error('\nTFCE returned %d voxels, the t-map has %d\n', numel(info_k.p_FWE), size(tA.dat, 1));
+                    end
+                    fwe{k} = info_k.p_FWE;
+                    info_k = rmfield(info_k, intersect(fieldnames(info_k), {'TFCE_null'}));
+                    tfce_info{k} = info_k;
+                    fprintf('  %s: global p = %.4g, voxels p_FWE < .05: %d\n', labels{k}, info_k.p_TFCE_global, sum(fwe{k} < .05));
+                end
+                fweA = fwe{1}; fweB = fwe{2};
+            elseif doTFCE
                 if ~exist('tfce_seed','var') || isempty(tfce_seed), tfce_seed = randi(2^31-1); end
                 if ~exist('tfce_sidedness','var') || isempty(tfce_sidedness), tfce_sidedness = 'two'; end
                 fprintf('\nTFCE per group: %d permutations, %s-sided, seed %d\n', perm_n_tfce, tfce_sidedness, tfce_seed);
@@ -398,6 +473,15 @@ for c = dc_cons
     [dtab, conj] = LaBGAScore_dice_conjunction(tA, tB, 'p_unc', dc_p_unc, 'q_fdr', dc_q_fdr, ...
         'prop', dc_prop, 'fweA', fweA, 'fweB', fweB, 'p_fwe', dc_p_fwe, 'labels', labels);
 
+    if strcmp(dc_mode, 'vs_reference')
+        % conjunction only: Dice is inflated by the shared reference group
+        % (see header). Keep the voxel counts per map and of the conjunction.
+        dtab = dtab(:, {'label','family','threshold','direction','nA','nB','nOverlap'});
+        dtab.Properties.VariableNames{'nOverlap'} = 'nConjunction';
+        fprintf('\nSUPRATHRESHOLD VOXELS: %s, %s and their conjunction\n\n', labels{1}, labels{2});
+        disp(dtab(:, {'label','direction','nA','nB','nConjunction'}));
+        writetable(dtab, fullfile(dc_outdir, sprintf('%s_%s.csv', outname, matlab.lang.makeValidName(DAT.contrastnames{c}))));
+    else
     fprintf('\nDICE: %s vs %s, %s\n\n', labels{1}, labels{2}, dtab.Properties.Description);
     disp(dtab(:, {'label','direction','nA','nB','nOverlap','Dice'}));
     writetable(dtab, fullfile(dc_outdir, sprintf('%s_%s.csv', outname, matlab.lang.makeValidName(DAT.contrastnames{c}))));
@@ -424,6 +508,7 @@ for c = dc_cons
     sgtitle(sprintf('Dice, %s vs %s: %s', labels{1}, labels{2}, DAT.contrastnames{c}), 'Interpreter', 'none');
     set(gcf, 'Position', [100 100 300*numel(fams_present) 350]);
     drawnow, snapnow;
+    end % Dice output (not for vs_reference)
 
     % CONJUNCTION MAPS AT THE REPORT THRESHOLDS
     % ------------------------------------------------------------------
@@ -470,7 +555,12 @@ for c = dc_cons
         'dice', dtab, 'conj', conj, 'tA', tA, 'tB', tB, 'tfce_info', {tfce_info}, ...
         'conj_regions', {conj_regions}, 'conj_tables', {conj_tables}, 'mask', mask_string, ...
         'covs', {dc_covs}, 'report', {dc_report});
-    if strcmp(dc_mode, 'within_groups')
+    if strcmp(dc_mode, 'vs_reference')
+        dc_results{c}.n = [sum(inA) sum(inB) sum(inR)];
+        dc_results{c}.ref_label = dc_ref_label;
+        dc_results{c}.r_shared = r_shared;
+        dc_results{c}.regression_stats = rs;
+    elseif strcmp(dc_mode, 'within_groups')
         dc_results{c}.n = [sum(inA) sum(inB)];
         dc_results{c}.regression_stats = rs;   % regress() output (residuals were not requested)
     end
@@ -485,7 +575,7 @@ savefilename = fullfile(dc_outdir, [outname '.mat']);
 dc_info = struct('created', char(datetime('now', 'Format', 'yyyy-MM-dd HH:mm:ss')), 'mode', dc_mode, ...
     'p_unc', dc_p_unc, 'q_fdr', dc_q_fdr, 'p_fwe', dc_p_fwe, 'prop', dc_prop, 'doTFCE', doTFCE, ...
     'dorobust', dorobust, 'mask', mask_string, 'scaling', scaling_string);
-if doTFCE && strcmp(dc_mode, 'within_groups')
+if doTFCE && ismember(dc_mode, {'within_groups','vs_reference'})
     dc_info.perm_n_tfce = perm_n_tfce; dc_info.tfce_seed = tfce_seed; dc_info.tfce_sidedness = tfce_sidedness;
 end
 save(savefilename, 'dc_results', 'dc_info', '-v7.3');
