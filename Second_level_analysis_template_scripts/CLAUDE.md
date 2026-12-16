@@ -87,6 +87,7 @@ So:
 | `c2f_run_MVPA_regression_single_trial.m` | MVPA regression (default PCR) on a continuous outcome, on the single-trial object from `prep_3f_...` |
 | `c2g_run_multivariate_mediation_single_trial.m` | Multivariate mediation (PDM) analysis on a continuous outcome, on the single-trial object from `prep_3f_...` |
 | `c2h_run_multivariate_mediation.m` | Single-level multivariate mediation (PDM) on second-level CONTRAST images: X = group from `DAT.BETWEENPERSON.group`, M = the subject's contrast image, Y = a between-person outcome. The single-level counterpart of `c2g_...`, needing no `prep_` step of its own because contrast images are already part of the standard pipeline |
+| `c2i_dice_conjunction.m` | Signed Dice and conjunction of two voxel-wise t-maps over uncorrected, FDR, TFCE-FWE and proportional (top x% \|t\|) thresholds, via `LaBGAScore_dice_conjunction`. `within_groups`: the contrast within each of two groups of one model (cell-means GLM, covariates centred at the whole-sample mean; TFCE per group on covariate-adjusted images); `two_results`: one image from each of two `prep_3a` results files |
 | `prep_4_apply_signatures_and_save.m` | Applies selected CANlab signature patterns to conditions/contrasts, saves to `DAT.SIG_conditions`/`DAT.SIG_contrasts` |
 | `d_signature_responses_generic.m` | Plots and tests signature responses from `prep_4_...` |
 | `d10_signature_riverplots.m` | Riverplots of signature responses (cosine similarity) from `prep_4_...`; works only on signature *groups*, not individual signatures |
@@ -121,8 +122,10 @@ Several in-scope scripts depend on a separate sibling repo, `LaBGAScore` (local 
 - Fitting first-level models (source of single-trial con images consumed by `prep_3f_...`): `LaBGAScore_firstlevel_s2_fit_model.m`
 - Atlas/ROI mask generation referenced in `a2_set_default_options.m`: `LaBGAScore_atlas_binary_mask_from_atlas.m`, `LaBGAScore_atlas_rois_from_atlas.m`
 
-- Parallel pool setup before bootstrap/permutation: `LaBGAScore_smart_parallel_pool_setup.m` (called from `c2a_second_level_regression.m`, `prep_3a_...`, `prep_3c_run_SVMs_on_contrasts_masked.m`)
-- Group TFCE: `group_tfce_from_subject_maps.m` (called from `prep_3a_...`)
+- Parallel pool setup before bootstrap/permutation: `LaBGAScore_smart_parallel_pool_setup.m` (called from `c2a_second_level_regression.m`, `c2i_dice_conjunction.m`, `prep_3a_...`, `prep_3c_run_SVMs_on_contrasts_masked.m`)
+- Dice and conjunction of two t-maps: `LaBGAScore_dice_conjunction.m` (called from `c2i_dice_conjunction.m`)
+- Bayes factor maps: `LaBGAScore_bf_regression.m` (called from `prep_3a_...` since v9.6; replaces `estimateBayesFactor(t,'t')`, whose one-sample formula overstates H0 evidence for between-subject regressors)
+- Group TFCE: `group_tfce_from_subject_maps.m` (called from `prep_3a_...`, `c2i_dice_conjunction.m`)
 - Thresholded `fmri_data` from a `statistic_image`: `thresholded_fmri_data_from_statistic_image.m` (called from `prep_3a_...`, `c2_SVM_contrasts_masked.m`)
 
 The last three were found by LaBGAScore's dependency tooling and were previously undocumented here.

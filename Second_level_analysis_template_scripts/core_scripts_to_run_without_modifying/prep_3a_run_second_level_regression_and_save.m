@@ -15,8 +15,9 @@
 %       * parcel-wise, calling CANlab's robfit_parcelwise() function under the
 %       hood, which is robust by default
 %
-% 2. The option to convert t-maps into BayesFactor maps using CANlab's
-%   estimateBayesFactor() function is built in - see walkthrough 
+% 2. The option to convert t-maps into BayesFactor maps is built in, using
+%   LaBGAScore_bf_regression() since v9.6 (JZS Bayes factor per regressor, from
+%   its effective n in the design; CANlab's estimateBayesFactor() before) - see walkthrough 
 %   https://canlab.github.io/_pages/EmoReg_BayesFactor_walkthrough/EmoReg_BayesFactor_walkthrough.html
 %
 % 3. Runs cross-validated MVPA regression models predicting continuous
@@ -498,9 +499,23 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.5
+% prep_3a_run_second_level_regression_and_save.m         v9.6
 %
-% last modified: 2026/10/27
+% last modified: 2026/12/16
+%
+% v9.6  Bayes factor maps (doBayes) from LaBGAScore_bf_regression instead of
+%       CanlabCore's estimateBayesFactor(t, 't'). The latter applies the
+%       ONE-SAMPLE JZS t-test with all N observations to every regressor's
+%       t-map. For the intercept that is right; for a between-subject
+%       regressor it is not: a group effect with n1 vs n2 carries the
+%       information of n1*n2/N, so the old maps overstated the evidence for H0
+%       (proj_cfs model_2c_IOM, 23 vs 47: floor BF10 0.131, correct 0.259;
+%       moderate-H0 voxels 83% -> 55%) and slightly understated evidence for H1.
+%       The new function takes the regressor's effective n from the design
+%       (residualised on the other columns; prior on Cohen's d for a binary
+%       regressor, on the standardised slope for a continuous one), so a
+%       covariate correlated with group also lowers it. Same output format
+%       (2*ln(BF10) statistic_image per regressor); thresholds unchanged.
 %
 % v9.5  TFCE for a CONTINUOUS regressor. The 'custom' branch used to print
 %       "TFCE stats not implemented yet for continuous regressors" and then
@@ -2302,13 +2317,23 @@ for c = 1:kc
             printhdr('Calculating voxel-wise Bayes Factor maps');
             fprintf('\n\n');
             
-            N = single(sum(~(isnan(cat_obj.dat') | cat_obj.dat' == 0) , 1)); % code from fmri_data.ttest to correct N in regressions_stat.t to make estimateBayesFactor function work on regress() output
+            N = single(sum(~(isnan(cat_obj.dat') | cat_obj.dat' == 0) , 1)); % observations per voxel, as fmri_data.ttest
+            
+            % v9.6: JZS Bayes factor per regressor from its information in the
+            % design (LaBGAScore_bf_regression), not estimateBayesFactor(t,'t'),
+            % which treats every t as a one-sample test on all N observations
+            % and so overstates the evidence for H0 of a between-subject
+            % regressor (e.g. a group effect).
+            bf2ln = LaBGAScore_bf_regression(double(regression_stats.t.dat), regression_stats.X, 'N', double(N'));
             
             for reg = 1:size(regression_stats.t.dat,2)
                 
-                t_for_Bayes = get_wh_image(regression_stats.t, reg);
-                t_for_Bayes.N = N';
-                bayesian_regression_stats.BF(reg) = estimateBayesFactor(t_for_Bayes,'t');
+                BF_reg = get_wh_image(regression_stats.t, reg);
+                BF_reg.N = N';
+                BF_reg.dat = single(bf2ln(:, reg));   % 2*ln(BF10), as estimateBayesFactor
+                BF_reg.type = 'BF';
+                BF_reg.p = [];
+                bayesian_regression_stats.BF(reg) = BF_reg;
             
             end
             
@@ -2767,13 +2792,38 @@ for c = 1:kc
             printhdr('Calculating parcel-wise Bayes Factor maps');
             fprintf('\n\n');
            
-            N = single(size(cat_obj.dat,2).*(ones(size(parcelwise_stats.t_obj.dat,1),1))); % code from fmri_data.ttest to correct N in regressions_stat.t to make estimateBayesFactor function work on regress() output
+            % v9.6: LaBGAScore_bf_regression, as in the voxel-wise branch. The
+            % design is rebuilt as robfit_parcelwise builds it (intercept last,
+            % global WM/CSF before it if csf_wm_covs, outlier images removed if
+            % remove_outliers); it does not return its design matrix.
+            X_bf = intercept(double(cat_obj.X), 'end');
+            if csf_wm_covs
+                gwc = parcelwise_stats.global_gm_wm_csf_values;   % already without outliers
+                if remove_outliers, X_bf(parcelwise_stats.outliers_uncorr, :) = []; end
+                X_bf = [X_bf(:, 1:end-1) gwc(:, 2:3) X_bf(:, end)];
+            elseif remove_outliers
+                X_bf(parcelwise_stats.outliers_uncorr, :) = [];
+            end
+            assert(size(X_bf, 2) == size(parcelwise_stats.t_obj.dat, 2) && size(X_bf, 1) == size(parcelwise_stats.weights, 2), ...
+                'prep_3a:bf_design', 'Rebuilt parcel-wise design (%d x %d) does not match robfit_parcelwise (%d obs, %d t-maps).', ...
+                size(X_bf, 1), size(X_bf, 2), size(parcelwise_stats.weights, 2), size(parcelwise_stats.t_obj.dat, 2));
+            
+            N = single(size(X_bf, 1) .* ones(size(parcelwise_stats.t_obj.dat, 1), 1));
+            if isfield(parcelwise_stats, 'nsubjects_obj') && size(parcelwise_stats.nsubjects_obj.dat, 1) == numel(N)
+                N = single(parcelwise_stats.nsubjects_obj.dat(:));   % observations per parcel, mapped to voxels
+            end
+            N(N > size(X_bf, 1)) = size(X_bf, 1);
+            
+            bf2ln = LaBGAScore_bf_regression(double(parcelwise_stats.t_obj.dat), X_bf, 'N', double(N));
             
             for reg = 1:size(parcelwise_stats.t_obj.dat,2)
                 
-                t_for_Bayes = get_wh_image(parcelwise_stats.t_obj, reg);
-                t_for_Bayes.N = N;
-                parcelwise_stats.BF(reg) = estimateBayesFactor(t_for_Bayes,'t');
+                BF_reg = get_wh_image(parcelwise_stats.t_obj, reg);
+                BF_reg.N = N;
+                BF_reg.dat = single(bf2ln(:, reg));   % 2*ln(BF10), as estimateBayesFactor
+                BF_reg.type = 'BF';
+                BF_reg.p = [];
+                parcelwise_stats.BF(reg) = BF_reg;
             
             end
             

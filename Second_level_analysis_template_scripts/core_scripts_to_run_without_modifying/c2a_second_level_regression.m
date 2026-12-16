@@ -55,7 +55,7 @@
 %
 % * k_threshold_glm                 extent threshold for both corrected and uncorrected display items
 %
-% * BF_threshold_glm                threshold for Bayes Factor maps, |BF| > 10 indicates strong evidence in favour of H1 (positive value) or H0 (negative value) - see help.statistic_image.estimateBayesFactor for details
+% * BF_threshold_glm                threshold for Bayes Factor maps, |BF| > 10 indicates strong evidence in favour of H1 (positive value) or H0 (negative value) - maps are 2*ln(BF10) from LaBGAScore_bf_regression (prep_3a v9.6+), see its help
 %
 %
 % _TFCE display options_

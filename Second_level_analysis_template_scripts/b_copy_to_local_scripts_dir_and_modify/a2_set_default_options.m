@@ -40,9 +40,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% a2_set_default_options.m         v7.2
+% a2_set_default_options.m         v7.3
 %
-% last modified: 2026/12/15
+% last modified: 2026/12/16
 %
 %
 %% PREP_2_LOAD_IMAGE_DATA_AND_SAVE & PREP_3_CALC_UNIVARIATE_CONTRAST_MAPS_AND_SAVE
@@ -319,7 +319,7 @@ max_regioncenters_montage = 21;                                 % show 'regionce
                                                                     % c2a_second_level_regression, c2_SVM_contrasts_masked and
                                                                     % c2g_run_multivariate_mediation_single_trial, each of which also defaults it to 21
                                                                     % if it is not set here.
-BF_threshold_glm = 10;                                          % threshold for Bayes Factor maps, |BF| > 10 indicates strong evidence in favour of H1 (positive value) or H0 (negative value) - see help.statistic_image.estimateBayesFactor for details
+BF_threshold_glm = 10;                                          % threshold for Bayes Factor maps, |BF| > 10 indicates strong evidence in favour of H1 (positive value) or H0 (negative value) - maps are 2*ln(BF10) from LaBGAScore_bf_regression (prep_3a v9.6+), see its help
 
 % MVPA OPTIONS
 % ------------
@@ -331,10 +331,37 @@ dobootstrap_mvpa_reg_cov = false;                                % default false
     cons2boot_mvpa_reg_cov = [];                                     % default empty                bootstrap all conditions/contrasts in DAT.contrasts/conditions; specify indices for contrasts or conditions to bootstrap if you want to bootstrap a subset
     % mvpa thresholding options
     q_threshold_mvpa_reg_cov = .05;                                  % default .05                  threshold for FDR-corrected display items
-    k_threshold_mvpa_reg_cov = 50;                                   % default 50                   extent threshold for FDR-corrected display items 
+    k_threshold_mvpa_reg_cov = 50;                                   % default 50                   extent threshold for FDR-corrected display items
 
-    
-%% PREP_3C_RUN_SVMs_ON_CONTRASTS_MASKED 
+
+%% C2I_DICE_CONJUNCTION
+% -------------------------------------------------------------------------
+% Signed Dice and conjunction of two voxel-wise t-maps over a range of thresholds
+% (LaBGAScore_dice_conjunction). Also uses myscaling_glm, maskname_glm, dorobust,
+% doTFCE, perm_n_tfce, tfce_seed, tfce_sidedness from the prep_3a section above.
+
+dc_mode = 'within_groups';                                      % 'within_groups': the contrast within each of two groups of THIS model, from one
+                                                                    % cell-means GLM with dc_covs centred at the whole-sample mean (TFCE per group if doTFCE);
+                                                                    % 'two_results': image dc_image_idx(k) of regression_stats_results{c}.t in dc_results_files{k}
+dc_cons = [];                                                   % contrast indices to run; [] = all
+dc_group_var = 'group';                                         % within_groups: column of DAT.BETWEENPERSON.contrasts{c} with the group code
+dc_group_levels = [1 -1];                                       % within_groups: the two group codes
+dc_group_labels = {'group +1','group -1'};                      % within_groups: their names
+dc_covs = {};                                                   % within_groups: covariates, centred at the WHOLE-SAMPLE mean so both group maps share one reference point; usually = nuisance_covs
+dc_results_files = {};                                          % two_results: {file1, file2}, full paths of prep_3a results files
+dc_image_idx = [1 1];                                           % two_results: image index in regression_stats_results{c}.t of each file
+dc_labels = {'map 1','map 2'};                                  % two_results: names of the two maps
+dc_p_unc = [.05 .01 .005 .001];                                 % uncorrected p thresholds (two-sided p of the t-maps, strict <)
+dc_q_fdr = .05;                                                 % FDR q levels (Benjamini-Hochberg over the masked voxels, per map)
+dc_p_fwe = [.05 .01];                                           % TFCE p_FWE thresholds, used when TFCE is available
+dc_prop = [.01 .05 .10];                                        % proportional thresholds: top fraction of voxels by |t| in EACH map. Same voxel count in both,
+                                                                    % so Dice does not depend on the maps' power (e.g. unequal group sizes)
+dc_report = {'fdr', .05; 'fwe', .05};                           % thresholds that get conjunction montages, region tables and NIfTIs
+dc_suffix = '';                                                 % added to the output names
+dc_outdir = '';                                                 % where outputs go; '' = resultsdir
+
+
+%% PREP_3C_RUN_SVMs_ON_CONTRASTS_MASKED
 % -------------------------------------------------------------------------
 
 ml_method_svm = 'oofmridataobj';                                                % 'oofmridataobj', or 'predict'
