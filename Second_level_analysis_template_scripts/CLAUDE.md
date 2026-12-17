@@ -134,7 +134,7 @@ Document this dependency at a high level (what's called and why) rather than div
 
 `DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, so 27 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-17, after prep_3a v9.8, c2a v9.0: one new edge, c2a -> replace_empty). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-17, after prep_3a v9.9: no edge change). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
