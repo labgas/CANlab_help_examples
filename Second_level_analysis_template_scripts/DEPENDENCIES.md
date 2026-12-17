@@ -3,7 +3,7 @@
 > **Generated file — do not edit.** Regenerate with
 > `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 27 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
-> Generated 2026-12-16 by MATLAB 2021a.
+> Generated 2026-12-17 by MATLAB 2021a.
 
 This document records which **external** functions each file calls and which
 repository those live in. Calls that resolve back into this repository, and
@@ -34,7 +34,7 @@ than guessed:
 | `a2_set_default_options` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `a_set_up_paths_always_run_first` | Second_level_analysis_template_scripts | LaBGAScore | 2 | 0 |
 | `c2_SVM_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 12 | 1 |
-| `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 20 | 3 |
+| `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 21 | 3 |
 | `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 20 |
 | `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 5 |
 | `c2h_run_multivariate_mediation` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 9 | 1 |
@@ -63,7 +63,7 @@ than guessed:
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 231 | 70 |
+| CanlabCore | 233 | 70 |
 | LaBGAScore | 34 | 14 |
 | ooFmriDataObjML | 24 | 15 |
 | canlab_single_trials | 4 | 2 |
@@ -129,6 +129,7 @@ No external dependencies.
 - `load_atlas`
 - `montage` *(@region)* — `ambiguous`
 - `region` *(@region)*
+- `replace_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `table_of_atlas_regions_covered` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates

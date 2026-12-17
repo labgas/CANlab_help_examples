@@ -218,9 +218,22 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v8.9
+% c2a_second_level_regression.m         v9.0
 %
-% last modified: 2026/12/16
+% last modified: 2026/12/17
+%
+% v9.0  TFCE maps are SIGNED. A two-sided TFCE is max(TFCE(+t), TFCE(-t)) >= 0,
+%       so every TFCE cluster used to be drawn in one colour scale and listed
+%       under "Positive Effects", whatever its direction. LaBGAScore's
+%       group_tfce_from_subject_maps now stores tfce_dat as sign(t) .* TFCE
+%       (2026-12-17; 'twosample': positive = the higher group code has the
+%       higher value, as the GLM's group regressor). Results saved before that
+%       carry no tfce_info.t_real, so c2a signs them here from the GLM t-map of
+%       the same regressor (robust when dorobust) and says so. Montages use
+%       LaBGAScore_brain_figure's TFCE colours (positive dark red -> yellow,
+%       negative dark blue -> cyan); region tables split into positive and
+%       negative effects. Significance is unchanged (p_FWE / p on the unsigned
+%       TFCE).
 %
 % v8.9  One TFCE report per effect of interest. prep_3a v9.7 stores a struct
 %       array in tfce_regression_stats_results{c} when a 'custom' design
@@ -1348,6 +1361,47 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                 tfce_stat_img = tfce_res_r.tfce_stat_img;  % NOTE: unthresholded and unmasked
                 tfce_dat = tfce_res_r.tfce_dat;
             
+                % SIGN THE TFCE MAP (v9.0)
+                % ------------------------
+                % A two-sided TFCE is unsigned. group_tfce_from_subject_maps signs
+                % tfce_dat since 2026-12-17 (and then stores tfce_info.t_real);
+                % older results are signed here from the GLM t-map of the same
+                % regressor, resampled onto the TFCE voxels.
+                tfce_is_signed = isfield(tfce_res_r, 'tfce_info') && isfield(tfce_res_r.tfce_info, 't_real');
+                if ~tfce_is_signed && any(tfce_dat.dat(:) < 0)
+                    tfce_is_signed = true;   % already carries negative values
+                end
+                if ~tfce_is_signed
+                    t_names_tfce = cellstr(regression_stats_results{c}.variable_names);
+                    wh_t_tfce = find(strcmp(t_names_tfce, tfce_regressor_label));
+                    if isempty(wh_t_tfce) && isfield(regression_stats_results{c}, 'wh_interest')
+                        wh_t_tfce = find(regression_stats_results{c}.wh_interest);
+                    end
+                    if isempty(wh_t_tfce) && size(regression_stats_results{c}.t.dat, 2) == 1
+                        wh_t_tfce = 1;   % one-sample: the only t-map
+                    end
+                    if numel(wh_t_tfce) == 1
+                        t_for_sign = get_wh_image(regression_stats_results{c}.t, wh_t_tfce);
+                        tfce_dat = replace_empty(tfce_dat);
+                        t_for_sign = replace_empty(resample_space(t_for_sign, tfce_dat, 'nearest'));
+                        if size(t_for_sign.dat, 1) == size(tfce_dat.dat, 1)
+                            tfce_dat.dat = sign(double(t_for_sign.dat(:, 1))) .* double(tfce_dat.dat);
+                            fprintf(['\nTFCE map %s: saved unsigned (results predate 2026-12-17); signed here by the GLM t-map of %s.\n' ...
+                                     'Positive = %s higher. Significance is unchanged.\n'], ...
+                                     tfce_regressor_label, t_names_tfce{wh_t_tfce}, t_names_tfce{wh_t_tfce});
+                        else
+                            warning('c2a:tfceSign', 'TFCE map %s: t-map and TFCE voxels do not align; the TFCE map is shown UNSIGNED.', tfce_regressor_label);
+                        end
+                        clear t_for_sign
+                    else
+                        warning('c2a:tfceSign', ['TFCE map %s: no single GLM regressor to take the sign from; ' ...
+                            'the TFCE map is shown UNSIGNED (all clusters listed as positive).'], tfce_regressor_label);
+                    end
+                    clear t_names_tfce wh_t_tfce
+                end
+                % LaBGAScore_brain_figure's TFCE colours: negative cyan -> dark blue, positive dark red -> yellow
+                tfce_splitcolor = {[0 1 1] [0 0 .55] [.55 0 0] [1 1 0]};
+            
                 % WHICH TFCE CORRECTION TO REPORT
                 % -------------------------------
                 % tfce_info.p_FWE holds the max-statistic FWE-corrected p-values.
@@ -1531,7 +1585,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                 % figure first. (region montages are fine - they go through create_figure.)
                 figure;
 
-                o2 = montage(tfce_dat_thr_corr,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                o2 = montage(tfce_dat_thr_corr,'splitcolor', tfce_splitcolor);
                 o2 = title_montage(o2, 5, sprintf('tfce %s p < %s %s %s %s %s', tfce_corr_label, num2str(tfce_corr_thresh), regression_stats_results{c}.analysis_name, tfce_regressor_label, mask_string, scaling_string));
                 set(gcf, 'Tag', figtitle); plugin_set_figure_size;
                 drawnow, snapnow;
@@ -1620,7 +1674,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                         if numel(r) < max_regioncenters_montage
 
-                        o3 = montage(r, 'regioncenters', 'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                        o3 = montage(r, 'regioncenters', 'splitcolor', tfce_splitcolor);
 
                         % Activate, name, and save figure
                         set(gcf, 'Tag', figtitle); plugin_set_figure_size;
@@ -1727,7 +1781,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                 % figure first. (region montages are fine - they go through create_figure.)
                 figure;
 
-                o2 = montage(tfce_dat_thr_unc,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                o2 = montage(tfce_dat_thr_unc,'splitcolor', tfce_splitcolor);
                 % same numeric-concatenation bug that was fixed for the corrected title:
                 % p_threshold_glm is a NUMBER, so ['tfce q < ' 0.005 ...] concatenated
                 % char(0.005), a control character, not the text "0.005". Also this map is
@@ -1825,7 +1879,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
 
                             if numel(r) < max_regioncenters_montage
 
-                            o3 = montage(r, 'regioncenters', 'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+                            o3 = montage(r, 'regioncenters', 'splitcolor', tfce_splitcolor);
 
                             % Activate, name, and save figure
                             set(gcf, 'Tag', figtitle); plugin_set_figure_size;

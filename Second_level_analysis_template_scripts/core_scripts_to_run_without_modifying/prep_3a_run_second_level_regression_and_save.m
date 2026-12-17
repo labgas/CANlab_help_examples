@@ -505,9 +505,16 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.7
+% prep_3a_run_second_level_regression_and_save.m         v9.8
 %
-% last modified: 2026/12/16
+% last modified: 2026/12/17
+%
+% v9.8  The TFCE montage is SIGNED: LaBGAScore's group_tfce_from_subject_maps
+%       stores tfce_dat as sign(t) .* TFCE since 2026-12-17 (two-sided TFCE
+%       is otherwise >= 0, so every blob looked positive), and the montage
+%       uses LaBGAScore_brain_figure's TFCE colours (positive dark red ->
+%       yellow, negative dark blue -> cyan). tfce_regression_stats(r).tfce_info
+%       gains t_real. Inference is unchanged.
 %
 % v9.7  TFCE for EVERY effect of interest of a 'custom' design without a
 %       grouping factor, each in turn with the other columns as Freedman-Lane
@@ -2774,7 +2781,8 @@ for c = 1:kc
             % figure first. (region montages are fine - they go through create_figure.)
             figure;
 
-            o2 = montage(tfce_dat_thr_unc_05,'mincolor',[0.47 0.11 0.43], 'maxcolor', [0.94 0.98 0.13]);
+            % signed TFCE (v9.8): LaBGAScore_brain_figure's TFCE colours, negative cyan -> dark blue, positive dark red -> yellow
+            o2 = montage(tfce_dat_thr_unc_05,'splitcolor', {[0 1 1] [0 0 .55] [.55 0 0] [1 1 0]});
             o2 = title_montage(o2, 5, ['tfce ' regression_stats.analysis_name ' ' tfce_reg_label ' ' mask_string ' ' scaling_string]);
             set(gcf, 'Tag', figtitle); plugin_set_figure_size;
             drawnow, snapnow;

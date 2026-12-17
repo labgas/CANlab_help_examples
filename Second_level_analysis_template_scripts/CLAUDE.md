@@ -134,7 +134,7 @@ Document this dependency at a high level (what's called and why) rather than div
 
 `DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, so 27 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-16, after prep_3a v9.7, c2a v8.9, c2i v1.2: no edge changes). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-17, after prep_3a v9.8, c2a v9.0: one new edge, c2a -> replace_empty). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -389,6 +389,12 @@ small-`m` tabular contexts (8 ROIs, 30 neurotransmitter maps) via
 `LaBGAScore_Storey_FDR`. There, q_Storey with the chosen pi0 estimator (default
 `decreaseslope`) is the reported correction. The tables still carry a BH column,
 but do not report BH alongside Storey (decision 2026-12-02).
+
+**TFCE direction (2026-12-17).** A two-sided TFCE value has no sign. Never read the
+direction of a TFCE cluster from TFCE output saved before 2026-12-17 or from c2a < v9.0
+tables: they list every cluster under "Positive Effects". Take it from the t-map (or from
+`tfce_info.t_real`, new results). prep_3a v9.8 / c2a v9.0 sign the display maps; c2a v9.0
+signs older results itself from the GLM t-map and prints that it did.
 
 Do not "upgrade" the spatial path to Storey. The binding constraint at voxel
 scale is DEPENDENCE, not m: BH controls FDR under positive regression dependency,

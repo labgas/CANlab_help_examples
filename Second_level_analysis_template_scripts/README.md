@@ -439,6 +439,14 @@ The searchlight path (`prep_3c_run_SVMs_on_contrasts_masked.m` →
 `c2_SVM_contrasts_masked.m`) uses the same classic TFCE, via
 `searchlight_disti_Lukas` in CanlabCore. Both paths therefore run one algorithm.
 
+**Sign.** A two-sided TFCE is `max(TFCE(+t), TFCE(-t))`, always >= 0. Since
+2026-12-17 `group_tfce_from_subject_maps` returns the display map `tfce_dat` signed by
+the observed t (positive = higher group code higher for `'twosample'`), so `prep_3a`
+v9.8 and `c2a` v9.0 draw TFCE in two colour scales (positive dark red -> yellow,
+negative dark blue -> cyan, as `LaBGAScore_brain_figure`) and split the region tables
+into positive and negative effects. `c2a` v9.0 signs older results from the GLM t-map
+of the same regressor. Before, every TFCE cluster was listed as positive.
+
 **Reporting.** `prep_3a` computes TFCE and saves both an FDR- and an FWE-thresholded
 object; `c2a` reports one of them, chosen with `tfce_correction` (`'fwe'` by default,
 thresholded at `p_threshold_fwe`), and only the reported one gets montages and region
