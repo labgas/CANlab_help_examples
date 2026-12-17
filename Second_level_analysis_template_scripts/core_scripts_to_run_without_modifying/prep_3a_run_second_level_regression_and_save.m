@@ -265,7 +265,11 @@
 %                                Both tables are printed into the published report and saved in
 %                                roi_stats_*.mat. Read them together: individual rois surviving
 %                                FDR under a null omnibus test should be treated cautiously.
-%                                Ignored when design_matrix_type is 'onesample' (no covariates).
+%                                When design_matrix_type is 'onesample' there are no covariates and
+%                                the effect tested is the 'intercept', i.e. whether the roi means
+%                                differ from ZERO: the MANOVA is then Hotelling's T2, and the GLM per
+%                                roi a one-sample t-test with the mean as 'estimate' and Cohen's d
+%                                (mean/SD) as effect size.
 %
 % * doneurotransmitter_maps     calculate spatial similarity with neurotransmitter maps from Hansen et al Nat Neurosci 2022 for each contrast/condition
 %
@@ -505,9 +509,16 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.8
+% prep_3a_run_second_level_regression_and_save.m         v9.9
 %
 % last modified: 2026/12/17
+%
+% v9.9  ROI inference for 'onesample' designs, which was skipped before: the roi
+%       means are tested against zero, with Hotelling's T2 across the roi set and
+%       a one-sample t-test per roi, in the same tables (effect 'intercept').
+%       Also errors when the merged roi atlas has missing labels. That happens
+%       when one roi is nested in another, and it put the roi means under the
+%       wrong names (see LaBGAScore_atlas_rois_from_atlas v1.7).
 %
 % v9.8  The TFCE montage is SIGNED: LaBGAScore's group_tfce_from_subject_maps
 %       stores tfce_dat as sign(t) .* TFCE since 2026-12-17 (two-sided TFCE
@@ -1131,6 +1142,16 @@ if doroi_analysis
     
     clear roi
     
+    % apply_parcellation renumbers labels without gaps, so an roi emptied in the
+    % merge would put every later roi mean under the wrong name
+    missing_rois = setdiff(1:size(roi_atlases_flat,2), double(unique(roi_atlas.dat(roi_atlas.dat > 0))));
+    if ~isempty(missing_rois)
+        error(['\nroi(s) without voxels in the merged roi atlas: %s\n' ...
+               'They overlap completely with another roi, or are empty. Regenerate the roi set with\n' ...
+               'LaBGAScore_atlas_rois_from_atlas.m v1.7 or later.\n'], ...
+               strjoin(cellfun(@(x) x.atlas_name, roi_atlases_flat(missing_rois), 'UniformOutput', false), ', '));
+    end
+
     for roi = 1:size(roi_atlases_flat,2)
         roi_atlas.labels{roi} = roi_atlases_flat{roi}.atlas_name;
     end
@@ -1807,9 +1828,17 @@ for c = 1:kc
         % end are untouched.
         if doroi_analysis
 
-            if isequal(design_matrix_type,'onesample')
+            is_onesample_glm = isequal(design_matrix_type,'onesample');
 
-                fprintf('\nroi GLM skipped: design_matrix_type is ''onesample'', so there are no covariates to model.\n');
+            if is_onesample_glm
+
+                % intercept-only model: are the roi means different from zero?
+                roinames_glm  = roi_means_table{c}.Properties.VariableNames;
+                nuis_glm      = {};
+                eoi_glm       = {'intercept'};
+                Yglm          = double(table2array(roi_means_table{c}));
+                Xglm          = ones(size(Yglm,1),1);
+                intercept_glm = zeros(size(Yglm,1),0);   % Xglm is the intercept, do not add a second one
 
             else
 
@@ -1843,281 +1872,296 @@ for c = 1:kc
                         strjoin([eoi_glm nuis_glm], ', '));
                 end
                 Yglm = table2array(roi_means_table{c}(:, roinames_glm));
-
-                nroi_glm = numel(roinames_glm);
-                ncov_glm = numel(eoi_glm);
-                nnui_glm = numel(nuis_glm);
-
-                fprintf('\n\n');
-                if isempty(nuis_glm)
-                    printhdr(['GLM ON ROI MEANS: ' upper(strjoin(eoi_glm, ', '))]);
-                else
-                    printhdr(['GLM ON ROI MEANS: ' upper(strjoin(eoi_glm, ', ')) ...
-                              ' controlling for ' upper(strjoin(nuis_glm, ', '))]);
-                end
-                fprintf('\nmodel: roi_mean ~ %s\n', strjoin([eoi_glm nuis_glm], ' + '));
-                fprintf('n = %d, %d roi(s)\n', size(Xglm,1), nroi_glm);
-
-
-                %%
-                % *MANOVA ACROSS ROIS*
-                %
-                % Wilks' Lambda from the full model against a reduced model
-                % without the effect being tested, so nuisance covariates are
-                % adjusted for rather than ignored. manova1 cannot do this - it
-                % is one-way and takes no covariates - so the SSCP matrices are
-                % formed directly and converted to Rao's F.
-                roi_manova_stats{c} = table();
-
-                if nroi_glm < 2
-
-                    fprintf('\nMANOVA skipped: needs 2 or more rois, %d present.\n', nroi_glm);
-
-                else
-
-                    Xfull_man = [ones(size(Xglm,1),1) Xglm];
-                    dfe_man   = size(Xfull_man,1) - rank(Xfull_man);
-
-                    if dfe_man <= nroi_glm
-                        fprintf(['\nMANOVA skipped: %d roi(s) but only %d error df. ' ...
-                                 'The residual covariance is singular, so Wilks'' Lambda is undefined.\n'], ...
-                                 nroi_glm, dfe_man);
-                    else
-
-                        Rfull_man = Yglm - Xfull_man*(Xfull_man\Yglm);
-                        E_man     = Rfull_man' * Rfull_man;
-
-                        man_eff = {}; man_lam = []; man_F = []; man_df1 = []; man_df2 = []; man_p = [];
-
-                        for ee = 1:ncov_glm
-                            % reduced model: drop just this effect, keep the rest
-                            keep_man = true(1, size(Xglm,2));
-                            keep_man(ee) = false;
-                            Xred_man = [ones(size(Xglm,1),1) Xglm(:,keep_man)];
-                            Rred_man = Yglm - Xred_man*(Xred_man\Yglm);
-                            E0_man   = Rred_man' * Rred_man;
-
-                            lambda_man = det(E_man) / det(E0_man);   % = det(E)/det(E+H)
-
-                            pp_man = nroi_glm;                        % dependent variables
-                            vh_man = 1;                               % hypothesis df (one column)
-                            ve_man = dfe_man;
-
-                            denom_man = pp_man^2 + vh_man^2 - 5;
-                            if denom_man > 0
-                                t_man = sqrt((pp_man^2*vh_man^2 - 4) / denom_man);
-                            else
-                                t_man = 1;
-                            end
-                            df1_man = pp_man * vh_man;
-                            df2_man = t_man*(ve_man - (pp_man - vh_man + 1)/2) - (pp_man*vh_man - 2)/2;
-                            lam_t   = lambda_man^(1/t_man);
-                            F_man   = ((1 - lam_t)/lam_t) * (df2_man/df1_man);
-                            p_man   = 1 - fcdf(F_man, df1_man, df2_man);
-
-                            man_eff{end+1,1} = eoi_glm{ee};
-                            man_lam(end+1,1) = lambda_man;
-                            man_F(end+1,1)   = F_man;
-                            man_df1(end+1,1) = df1_man;
-                            man_df2(end+1,1) = df2_man;
-                            man_p(end+1,1)   = p_man;
-                        end
-
-                        roi_manova_stats{c} = table(man_eff, man_lam, man_F, man_df1, man_df2, man_p, ...
-                            'VariableNames', {'effect','wilks_lambda','F','df1','df2','p'});
-
-                        fprintf('\n');
-                        printhdr(['MANOVA ACROSS ' num2str(nroi_glm) ' ROIS (Wilks'' Lambda, Rao''s F)']);
-                        fprintf('\n');
-                        if nnui_glm > 0
-                            fprintf('each effect tested against a reduced model, adjusted for %s\n\n', ...
-                                strjoin(nuis_glm, ', '));
-                        else
-                            fprintf('each effect tested against a reduced model (no nuisance covariates)\n\n');
-                        end
-                        disp(roi_manova_stats{c});
-
-                        for ee = 1:height(roi_manova_stats{c})
-                            if roi_manova_stats{c}.p(ee) < 0.05
-                                fprintf('%s: roi profile DIFFERS, F(%.0f,%.1f) = %.3f, p = %.4f\n', ...
-                                    roi_manova_stats{c}.effect{ee}, roi_manova_stats{c}.df1(ee), ...
-                                    roi_manova_stats{c}.df2(ee), roi_manova_stats{c}.F(ee), ...
-                                    roi_manova_stats{c}.p(ee));
-                            else
-                                fprintf('%s: no omnibus difference across rois, F(%.0f,%.1f) = %.3f, p = %.4f\n', ...
-                                    roi_manova_stats{c}.effect{ee}, roi_manova_stats{c}.df1(ee), ...
-                                    roi_manova_stats{c}.df2(ee), roi_manova_stats{c}.F(ee), ...
-                                    roi_manova_stats{c}.p(ee));
-                            end
-                        end
-
-                    end % enough df
-
-                end % enough rois
-
-
-                %%
-                % *GLM PER ROI*
-
-                B = nan(nroi_glm, ncov_glm); SE = B; TT = B; PP = B; DF = B; ES = B;
-
-                for rr = 1:nroi_glm
-                    y_glm = double(roi_means_table{c}.(roinames_glm{rr}));
-                    mdl_glm = fitlm(Xglm, y_glm, 'VarNames', ...
-                        [eoi_glm nuis_glm {roinames_glm{rr}}]);
-                    for ee = 1:ncov_glm
-                        k = ee + 1;   % +1 for the intercept
-                        B(rr,ee)  = mdl_glm.Coefficients.Estimate(k);
-                        SE(rr,ee) = mdl_glm.Coefficients.SE(k);
-                        TT(rr,ee) = mdl_glm.Coefficients.tStat(k);
-                        PP(rr,ee) = mdl_glm.Coefficients.pValue(k);
-                        DF(rr,ee) = mdl_glm.DFE;
-                        lv = unique(Xglm(~isnan(Xglm(:,ee)), ee));
-                        if numel(lv) == 2
-                            ES(rr,ee) = B(rr,ee) * diff(lv) / mdl_glm.RMSE;
-                        else
-                            ES(rr,ee) = sign(TT(rr,ee)) * ...
-                                sqrt(TT(rr,ee)^2 / (TT(rr,ee)^2 + mdl_glm.DFE));
-                        end
-                    end
-                end
-
-                eff_col = {}; roi_col = {}; est_col = []; se_col = []; t_col = [];
-                df_col = []; p_col = []; qbh_col = []; qst_col = []; qaf_col = []; es_col = []; esname_col = {};
-                strel_col = []; pi0_col = [];   % Storey reliability verdict and pi0, per effect
-
-                for ee = 1:ncov_glm
-                    p_ee   = PP(:,ee);
-                    % FDR through the lab's canonical implementation, so prep_3a and the
-                    % decoding scripts cannot drift apart. No 'method' is passed, so this
-                    % follows the function's default - DECREASESLOPE SINCE 2026-10-01,
-                    % previously the SAS spline. DECREASESLOPE reads pi0 off the slope of
-                    % the ordered p-values rather than fitting a spline, which is what fails
-                    % when the p-value set is small; measured, the spline realises FDR 0.178
-                    % against a nominal 0.05 at m = 8, DECREASESLOPE 0.065. The function
-                    % still estimates pi0, judges whether pi0 is identifiable at all, and
-                    % returns Benjamini-Hochberg when it is not, printing its own
-                    % diagnostics into the report.
-                    %
-                    % Consequence for the tables below: storey_reliable is now true far more
-                    % often (0.3% of random panels fire the warning under DECREASESLOPE
-                    % against 78.5% under the spline), so q_Storey is kept where this
-                    % script used to fall back to q_BH. THE BENCHMARK CHECK IS NOT RETIRED
-                    % BY THAT - a quieter flag is not a correct pi0, so read pi0 against
-                    % #{p>0.05}/0.95 in the printout. See stats_tools/README.md.
-                    %
-                    % This replaced an inline copy that took mafdr's spline pi0 and guarded
-                    % only aprioriprob > 0.99. That catches the conservative failure but not
-                    % pi0 -> 0: on these very 8 roi p-values the spline returned pi0 = 0.012,
-                    % every q fell below its own p, and the q >= p floor turned the column
-                    % back into the RAW p-values under the heading q_Storey.
-                    %
-                    % Note roi means from the same subjects are strongly correlated, which
-                    % violates Storey's independence assumption; BH holds under positive
-                    % regression dependency. When the verdict is unreliable, q_Storey below
-                    % simply equals q_BH.
-                    fprintf('\n  %s:', eoi_glm{ee});
-                    [qst_ee, pi0_ee, storey_info_ee] = LaBGAScore_Storey_FDR(p_ee);
-
-                    % Adaptive FDR (two-stage BH), computed independently of Storey.
-                    % WHY IT IS STILL HERE after the default changed: at these m the
-                    % spline pi0 collapsed to the floor more than once, leaving q_Storey
-                    % identical to p while still flagged reliable, and that is what this
-                    % column was added to catch. DECREASESLOPE makes it rarer, not
-                    % impossible: on the 8 NPSpos subregions of proj_discoverie model_2h
-                    % (the signature script, same function, same m) it estimated m0 = 2.00
-                    % where the #{p>0.05}/0.95 benchmark says 5.26 - so it was MORE
-                    % permissive than BH, 3 significant against BH's 1, and NO warning
-                    % fired. adaptiveFDR estimates pi0 differently, so it remains a second
-                    % adaptive column to weigh against q_BH.
-                    qaf_ee = LaBGAScore_Storey_FDR(p_ee, 'method', 'adaptivefdr', ...
-                                                   'verbose', false);
-                    qaf_ee = qaf_ee(:);
-
-                    qbh_ee             = storey_info_ee.q_BH(:);
-                    storey_reliable_ee = storey_info_ee.reliable;
-                    qst_ee             = qst_ee(:);
-
-                    lv = unique(Xglm(~isnan(Xglm(:,ee)), ee));
-                    if numel(lv) == 2
-                        est_ee = B(:,ee) * diff(lv);      % difference between the two levels
-                        esn = 'cohens_d';
-                    else
-                        est_ee = B(:,ee);                 % slope
-                        esn = 'partial_r';
-                    end
-                    eff_col    = [eff_col;    repmat(eoi_glm(ee), nroi_glm, 1)];
-                    roi_col    = [roi_col;    roinames_glm'];
-                    est_col    = [est_col;    est_ee];
-                    se_col     = [se_col;     SE(:,ee)];
-                    t_col      = [t_col;      TT(:,ee)];
-                    df_col     = [df_col;     DF(:,ee)];
-                    p_col      = [p_col;      p_ee];
-                    qbh_col    = [qbh_col;    qbh_ee];
-                    qst_col    = [qst_col;    qst_ee];
-                    qaf_col    = [qaf_col;    qaf_ee];
-                    es_col     = [es_col;     ES(:,ee)];
-                    esname_col = [esname_col; repmat({esn}, nroi_glm, 1)];
-                    strel_col  = [strel_col;  repmat(storey_reliable_ee, nroi_glm, 1)];
-                    pi0_col    = [pi0_col;    repmat(pi0_ee, nroi_glm, 1)];
-                end
-
-                roi_glm_stats{c} = table(eff_col, roi_col, est_col, se_col, t_col, ...
-                    df_col, p_col, qbh_col, qst_col, qaf_col, logical(strel_col), pi0_col, ...
-                    es_col, esname_col, 'VariableNames', ...
-                    {'effect','roi','estimate','se','t','df','p','q_BH','q_Storey', ...
-                     'q_adaptiveFDR','storey_reliable','pi0','effect_size','effect_size_type'});
-
-                fprintf('\n');
-                printhdr(['GLM PER ROI, FDR ACROSS ' num2str(nroi_glm) ' ROIS']);
-                fprintf('\n');
-                disp(roi_glm_stats{c});
-
-                for ee = 1:ncov_glm
-                    lv  = unique(Xglm(~isnan(Xglm(:,ee)), ee));
-                    sel = strcmp(roi_glm_stats{c}.effect, eoi_glm{ee});
-                    qb  = roi_glm_stats{c}.q_BH(sel);
-                    qs  = roi_glm_stats{c}.q_Storey(sel);
-                    if numel(lv) == 2
-                        fprintf(['\n%s: ''estimate'' is the difference between %s = %g and %s = %g ' ...
-                                 '(positive = higher at %g).\n'], ...
-                            eoi_glm{ee}, eoi_glm{ee}, lv(2), eoi_glm{ee}, lv(1), lv(2));
-                    end
-                    if any(qb < 0.05)
-                        fprintf('%s: %d/%d roi(s) at q_BH < .05: %s\n', eoi_glm{ee}, ...
-                            sum(qb < 0.05), nroi_glm, strjoin(roinames_glm(qb < 0.05), ', '));
-                    else
-                        fprintf('%s: no roi at q_BH < .05 (smallest q_BH = %.4f)\n', ...
-                            eoi_glm{ee}, min(qb));
-                    end
-                    rel_ee = roi_glm_stats{c}.storey_reliable(find(sel,1));
-                    if any(qs < 0.05)
-                        fprintf('%s: %d/%d roi(s) at q_Storey < .05: %s\n', eoi_glm{ee}, ...
-                            sum(qs < 0.05), nroi_glm, strjoin(roinames_glm(qs < 0.05), ', '));
-                    else
-                        fprintf('%s: no roi at q_Storey < .05 (smallest q_Storey = %.4f)\n', ...
-                            eoi_glm{ee}, min(qs));
-                    end
-                    if ~rel_ee
-                        fprintf(['%s: the q_Storey column above is reported for completeness only - ' ...
-                                 'its pi0 is not trustworthy for this set, so read q_BH.\n'], eoi_glm{ee});
-                    end
-
-                    % adaptive FDR, reported alongside: a second adaptive estimate
-                    % that does not share Storey's spline pi0, which has collapsed to
-                    % the floor at these m more than once.
-                    qa = roi_glm_stats{c}.q_adaptiveFDR(sel);
-                    if any(qa < 0.05)
-                        fprintf('%s: %d/%d roi(s) at q_adaptiveFDR < .05: %s\n', eoi_glm{ee}, ...
-                            sum(qa < 0.05), numel(qa), ...
-                            strjoin(roi_glm_stats{c}.roi(sel & [roi_glm_stats{c}.q_adaptiveFDR] < 0.05)', ', '));
-                    else
-                        fprintf('%s: no roi at q_adaptiveFDR < .05 (smallest = %.4f)\n', ...
-                            eoi_glm{ee}, min(qa));
-                    end
-                end
+                intercept_glm = ones(size(Xglm,1),1);
 
             end % onesample check
+
+            nroi_glm = numel(roinames_glm);
+            ncov_glm = numel(eoi_glm);
+            nnui_glm = numel(nuis_glm);
+
+            fprintf('\n\n');
+            if isempty(nuis_glm)
+                printhdr(['GLM ON ROI MEANS: ' upper(strjoin(eoi_glm, ', '))]);
+            else
+                printhdr(['GLM ON ROI MEANS: ' upper(strjoin(eoi_glm, ', ')) ...
+                          ' controlling for ' upper(strjoin(nuis_glm, ', '))]);
+            end
+            fprintf('\nmodel: roi_mean ~ %s\n', strjoin([eoi_glm nuis_glm], ' + '));
+            if is_onesample_glm
+                fprintf('one-sample design: testing whether the roi means differ from zero\n');
+            end
+            fprintf('n = %d, %d roi(s)\n', size(Xglm,1), nroi_glm);
+
+
+            %%
+            % *MANOVA ACROSS ROIS*
+            %
+            % Wilks' Lambda from the full model against a reduced model
+            % without the effect being tested, so nuisance covariates are
+            % adjusted for rather than ignored. manova1 cannot do this - it
+            % is one-way and takes no covariates - so the SSCP matrices are
+            % formed directly and converted to Rao's F.
+            roi_manova_stats{c} = table();
+
+            if nroi_glm < 2
+
+                fprintf('\nMANOVA skipped: needs 2 or more rois, %d present.\n', nroi_glm);
+
+            else
+
+                Xfull_man = [intercept_glm Xglm];
+                dfe_man   = size(Xfull_man,1) - rank(Xfull_man);
+
+                if dfe_man <= nroi_glm
+                    fprintf(['\nMANOVA skipped: %d roi(s) but only %d error df. ' ...
+                             'The residual covariance is singular, so Wilks'' Lambda is undefined.\n'], ...
+                             nroi_glm, dfe_man);
+                else
+
+                    Rfull_man = Yglm - Xfull_man*(Xfull_man\Yglm);
+                    E_man     = Rfull_man' * Rfull_man;
+
+                    man_eff = {}; man_lam = []; man_F = []; man_df1 = []; man_df2 = []; man_p = [];
+
+                    for ee = 1:ncov_glm
+                        % reduced model: drop just this effect, keep the rest
+                        keep_man = true(1, size(Xglm,2));
+                        keep_man(ee) = false;
+                        Xred_man = [intercept_glm Xglm(:,keep_man)];
+                        Rred_man = Yglm - Xred_man*(Xred_man\Yglm);
+                        E0_man   = Rred_man' * Rred_man;
+
+                        lambda_man = det(E_man) / det(E0_man);   % = det(E)/det(E+H)
+
+                        pp_man = nroi_glm;                        % dependent variables
+                        vh_man = 1;                               % hypothesis df (one column)
+                        ve_man = dfe_man;
+
+                        denom_man = pp_man^2 + vh_man^2 - 5;
+                        if denom_man > 0
+                            t_man = sqrt((pp_man^2*vh_man^2 - 4) / denom_man);
+                        else
+                            t_man = 1;
+                        end
+                        df1_man = pp_man * vh_man;
+                        df2_man = t_man*(ve_man - (pp_man - vh_man + 1)/2) - (pp_man*vh_man - 2)/2;
+                        lam_t   = lambda_man^(1/t_man);
+                        F_man   = ((1 - lam_t)/lam_t) * (df2_man/df1_man);
+                        p_man   = 1 - fcdf(F_man, df1_man, df2_man);
+
+                        man_eff{end+1,1} = eoi_glm{ee};
+                        man_lam(end+1,1) = lambda_man;
+                        man_F(end+1,1)   = F_man;
+                        man_df1(end+1,1) = df1_man;
+                        man_df2(end+1,1) = df2_man;
+                        man_p(end+1,1)   = p_man;
+                    end
+
+                    roi_manova_stats{c} = table(man_eff, man_lam, man_F, man_df1, man_df2, man_p, ...
+                        'VariableNames', {'effect','wilks_lambda','F','df1','df2','p'});
+
+                    fprintf('\n');
+                    printhdr(['MANOVA ACROSS ' num2str(nroi_glm) ' ROIS (Wilks'' Lambda, Rao''s F)']);
+                    fprintf('\n');
+                    if nnui_glm > 0
+                        fprintf('each effect tested against a reduced model, adjusted for %s\n\n', ...
+                            strjoin(nuis_glm, ', '));
+                    else
+                        fprintf('each effect tested against a reduced model (no nuisance covariates)\n\n');
+                    end
+                    disp(roi_manova_stats{c});
+
+                    if is_onesample_glm
+                        from_zero = ' from zero';
+                    else
+                        from_zero = '';
+                    end
+
+                    for ee = 1:height(roi_manova_stats{c})
+                        if roi_manova_stats{c}.p(ee) < 0.05
+                            fprintf('%s: roi profile DIFFERS%s, F(%.0f,%.1f) = %.3f, p = %.4f\n', ...
+                                roi_manova_stats{c}.effect{ee}, from_zero, roi_manova_stats{c}.df1(ee), ...
+                                roi_manova_stats{c}.df2(ee), roi_manova_stats{c}.F(ee), ...
+                                roi_manova_stats{c}.p(ee));
+                        else
+                            fprintf('%s: no omnibus difference%s across rois, F(%.0f,%.1f) = %.3f, p = %.4f\n', ...
+                                roi_manova_stats{c}.effect{ee}, from_zero, roi_manova_stats{c}.df1(ee), ...
+                                roi_manova_stats{c}.df2(ee), roi_manova_stats{c}.F(ee), ...
+                                roi_manova_stats{c}.p(ee));
+                        end
+                    end
+
+                end % enough df
+
+            end % enough rois
+
+
+            %%
+            % *GLM PER ROI*
+
+            B = nan(nroi_glm, ncov_glm); SE = B; TT = B; PP = B; DF = B; ES = B;
+
+            for rr = 1:nroi_glm
+                y_glm = double(roi_means_table{c}.(roinames_glm{rr}));
+                mdl_glm = fitlm(Xglm, y_glm, 'Intercept', ~is_onesample_glm, 'VarNames', ...
+                    [eoi_glm nuis_glm {roinames_glm{rr}}]);
+                for ee = 1:ncov_glm
+                    k = ee + ~is_onesample_glm;   % +1 for the intercept
+                    B(rr,ee)  = mdl_glm.Coefficients.Estimate(k);
+                    SE(rr,ee) = mdl_glm.Coefficients.SE(k);
+                    TT(rr,ee) = mdl_glm.Coefficients.tStat(k);
+                    PP(rr,ee) = mdl_glm.Coefficients.pValue(k);
+                    DF(rr,ee) = mdl_glm.DFE;
+                    lv = unique(Xglm(~isnan(Xglm(:,ee)), ee));
+                    if is_onesample_glm
+                        ES(rr,ee) = B(rr,ee) / mdl_glm.RMSE;        % mean / SD
+                    elseif numel(lv) == 2
+                        ES(rr,ee) = B(rr,ee) * diff(lv) / mdl_glm.RMSE;
+                    else
+                        ES(rr,ee) = sign(TT(rr,ee)) * ...
+                            sqrt(TT(rr,ee)^2 / (TT(rr,ee)^2 + mdl_glm.DFE));
+                    end
+                end
+            end
+
+            eff_col = {}; roi_col = {}; est_col = []; se_col = []; t_col = [];
+            df_col = []; p_col = []; qbh_col = []; qst_col = []; qaf_col = []; es_col = []; esname_col = {};
+            strel_col = []; pi0_col = [];   % Storey reliability verdict and pi0, per effect
+
+            for ee = 1:ncov_glm
+                p_ee   = PP(:,ee);
+                % FDR through the lab's canonical implementation, so prep_3a and the
+                % decoding scripts cannot drift apart. No 'method' is passed, so this
+                % follows the function's default - DECREASESLOPE SINCE 2026-10-01,
+                % previously the SAS spline. DECREASESLOPE reads pi0 off the slope of
+                % the ordered p-values rather than fitting a spline, which is what fails
+                % when the p-value set is small; measured, the spline realises FDR 0.178
+                % against a nominal 0.05 at m = 8, DECREASESLOPE 0.065. The function
+                % still estimates pi0, judges whether pi0 is identifiable at all, and
+                % returns Benjamini-Hochberg when it is not, printing its own
+                % diagnostics into the report.
+                %
+                % Consequence for the tables below: storey_reliable is now true far more
+                % often (0.3% of random panels fire the warning under DECREASESLOPE
+                % against 78.5% under the spline), so q_Storey is kept where this
+                % script used to fall back to q_BH. THE BENCHMARK CHECK IS NOT RETIRED
+                % BY THAT - a quieter flag is not a correct pi0, so read pi0 against
+                % #{p>0.05}/0.95 in the printout. See stats_tools/README.md.
+                %
+                % This replaced an inline copy that took mafdr's spline pi0 and guarded
+                % only aprioriprob > 0.99. That catches the conservative failure but not
+                % pi0 -> 0: on these very 8 roi p-values the spline returned pi0 = 0.012,
+                % every q fell below its own p, and the q >= p floor turned the column
+                % back into the RAW p-values under the heading q_Storey.
+                %
+                % Note roi means from the same subjects are strongly correlated, which
+                % violates Storey's independence assumption; BH holds under positive
+                % regression dependency. When the verdict is unreliable, q_Storey below
+                % simply equals q_BH.
+                fprintf('\n  %s:', eoi_glm{ee});
+                [qst_ee, pi0_ee, storey_info_ee] = LaBGAScore_Storey_FDR(p_ee);
+
+                % Adaptive FDR (two-stage BH), computed independently of Storey.
+                % WHY IT IS STILL HERE after the default changed: at these m the
+                % spline pi0 collapsed to the floor more than once, leaving q_Storey
+                % identical to p while still flagged reliable, and that is what this
+                % column was added to catch. DECREASESLOPE makes it rarer, not
+                % impossible: on the 8 NPSpos subregions of proj_discoverie model_2h
+                % (the signature script, same function, same m) it estimated m0 = 2.00
+                % where the #{p>0.05}/0.95 benchmark says 5.26 - so it was MORE
+                % permissive than BH, 3 significant against BH's 1, and NO warning
+                % fired. adaptiveFDR estimates pi0 differently, so it remains a second
+                % adaptive column to weigh against q_BH.
+                qaf_ee = LaBGAScore_Storey_FDR(p_ee, 'method', 'adaptivefdr', ...
+                                               'verbose', false);
+                qaf_ee = qaf_ee(:);
+
+                qbh_ee             = storey_info_ee.q_BH(:);
+                storey_reliable_ee = storey_info_ee.reliable;
+                qst_ee             = qst_ee(:);
+
+                lv = unique(Xglm(~isnan(Xglm(:,ee)), ee));
+                if is_onesample_glm
+                    est_ee = B(:,ee);                 % mean
+                    esn = 'cohens_d';
+                elseif numel(lv) == 2
+                    est_ee = B(:,ee) * diff(lv);      % difference between the two levels
+                    esn = 'cohens_d';
+                else
+                    est_ee = B(:,ee);                 % slope
+                    esn = 'partial_r';
+                end
+                eff_col    = [eff_col;    repmat(eoi_glm(ee), nroi_glm, 1)];
+                roi_col    = [roi_col;    roinames_glm'];
+                est_col    = [est_col;    est_ee];
+                se_col     = [se_col;     SE(:,ee)];
+                t_col      = [t_col;      TT(:,ee)];
+                df_col     = [df_col;     DF(:,ee)];
+                p_col      = [p_col;      p_ee];
+                qbh_col    = [qbh_col;    qbh_ee];
+                qst_col    = [qst_col;    qst_ee];
+                qaf_col    = [qaf_col;    qaf_ee];
+                es_col     = [es_col;     ES(:,ee)];
+                esname_col = [esname_col; repmat({esn}, nroi_glm, 1)];
+                strel_col  = [strel_col;  repmat(storey_reliable_ee, nroi_glm, 1)];
+                pi0_col    = [pi0_col;    repmat(pi0_ee, nroi_glm, 1)];
+            end
+
+            roi_glm_stats{c} = table(eff_col, roi_col, est_col, se_col, t_col, ...
+                df_col, p_col, qbh_col, qst_col, qaf_col, logical(strel_col), pi0_col, ...
+                es_col, esname_col, 'VariableNames', ...
+                {'effect','roi','estimate','se','t','df','p','q_BH','q_Storey', ...
+                 'q_adaptiveFDR','storey_reliable','pi0','effect_size','effect_size_type'});
+
+            fprintf('\n');
+            printhdr(['GLM PER ROI, FDR ACROSS ' num2str(nroi_glm) ' ROIS']);
+            fprintf('\n');
+            disp(roi_glm_stats{c});
+
+            for ee = 1:ncov_glm
+                lv  = unique(Xglm(~isnan(Xglm(:,ee)), ee));
+                sel = strcmp(roi_glm_stats{c}.effect, eoi_glm{ee});
+                qb  = roi_glm_stats{c}.q_BH(sel);
+                qs  = roi_glm_stats{c}.q_Storey(sel);
+                if numel(lv) == 2
+                    fprintf(['\n%s: ''estimate'' is the difference between %s = %g and %s = %g ' ...
+                             '(positive = higher at %g).\n'], ...
+                        eoi_glm{ee}, eoi_glm{ee}, lv(2), eoi_glm{ee}, lv(1), lv(2));
+                end
+                if any(qb < 0.05)
+                    fprintf('%s: %d/%d roi(s) at q_BH < .05: %s\n', eoi_glm{ee}, ...
+                        sum(qb < 0.05), nroi_glm, strjoin(roinames_glm(qb < 0.05), ', '));
+                else
+                    fprintf('%s: no roi at q_BH < .05 (smallest q_BH = %.4f)\n', ...
+                        eoi_glm{ee}, min(qb));
+                end
+                rel_ee = roi_glm_stats{c}.storey_reliable(find(sel,1));
+                if any(qs < 0.05)
+                    fprintf('%s: %d/%d roi(s) at q_Storey < .05: %s\n', eoi_glm{ee}, ...
+                        sum(qs < 0.05), nroi_glm, strjoin(roinames_glm(qs < 0.05), ', '));
+                else
+                    fprintf('%s: no roi at q_Storey < .05 (smallest q_Storey = %.4f)\n', ...
+                        eoi_glm{ee}, min(qs));
+                end
+                if ~rel_ee
+                    fprintf(['%s: the q_Storey column above is reported for completeness only - ' ...
+                             'its pi0 is not trustworthy for this set, so read q_BH.\n'], eoi_glm{ee});
+                end
+
+                % adaptive FDR, reported alongside: a second adaptive estimate
+                % that does not share Storey's spline pi0, which has collapsed to
+                % the floor at these m more than once.
+                qa = roi_glm_stats{c}.q_adaptiveFDR(sel);
+                if any(qa < 0.05)
+                    fprintf('%s: %d/%d roi(s) at q_adaptiveFDR < .05: %s\n', eoi_glm{ee}, ...
+                        sum(qa < 0.05), numel(qa), ...
+                        strjoin(roi_glm_stats{c}.roi(sel & [roi_glm_stats{c}.q_adaptiveFDR] < 0.05)', ', '));
+                else
+                    fprintf('%s: no roi at q_adaptiveFDR < .05 (smallest = %.4f)\n', ...
+                        eoi_glm{ee}, min(qa));
+                end
+            end
 
         end % if roi glm requested
 
