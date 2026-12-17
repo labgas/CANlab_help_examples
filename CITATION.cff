@@ -1,0 +1,51 @@
+cff-version: 1.2.0
+message: >-
+  If you use the second-level analysis templates maintained by LaBGAS, please
+  cite this fork as below, as well as the original CANlab repository (see
+  references).
+title: "CANlab_help_examples (LaBGAS fork): second-level analysis templates"
+abstract: >-
+  Template scripts for second-level (group) fMRI analysis, maintained by the
+  Laboratory for Brain-Gut Axis Studies (LaBGAS), KU Leuven, in the folder
+  Second_level_analysis_template_scripts. They are based on the batch scripts of
+  the Cognitive and Affective Neuroscience Laboratory (CANlab) and cover
+  univariate regression, ROI and parcel-wise analysis, Bayes factors, TFCE,
+  multivariate prediction, mediation and brain signatures. The rest of the
+  repository is the original CANlab work.
+type: software
+authors:
+  - family-names: "Van Oudenhove"
+    given-names: "Lukas"
+    affiliation: "Laboratory for Brain-Gut Axis Studies (LaBGAS), KU Leuven"
+    orcid: "https://orcid.org/0000-0002-6540-3113"
+  - name: "Cognitive and Affective Neuroscience Laboratory (CANlab)"
+    website: "https://canlab.github.io"
+version: "labgas-v1.0.0"
+date-released: "2026-12-17"
+license: GPL-2.0-only
+repository-code: "https://github.com/labgas/CANlab_help_examples"
+url: "https://labgas.github.io"
+keywords:
+  - neuroimaging
+  - fMRI
+  - MATLAB
+  - CANlab
+  - second-level analysis
+references:
+  - type: software
+    title: "CANlab_help_examples"
+    authors:
+      - family-names: "Wager"
+        given-names: "Tor D."
+      - name: "Cognitive and Affective Neuroscience Laboratory (CANlab)"
+    repository-code: "https://github.com/canlab/CANlab_help_examples"
+    notes: "Original repository, from which this one was forked."
+  - type: software
+    title: "LaBGAScore"
+    authors:
+      - family-names: "Van Oudenhove"
+        given-names: "Lukas"
+        orcid: "https://orcid.org/0000-0002-6540-3113"
+    version: "3.2.0"
+    repository-code: "https://github.com/labgas/LaBGAScore"
+    notes: "Required by the templates."
