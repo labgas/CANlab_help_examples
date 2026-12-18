@@ -92,7 +92,7 @@ So:
 | `d_signature_responses_generic.m` | Plots and tests signature responses from `prep_4_...` |
 | `d10_signature_riverplots.m` | Riverplots of signature responses (cosine similarity) from `prep_4_...`; works only on signature *groups*, not individual signatures |
 | `h_signature_responses_group_diff.m` | Group comparison of signature responses from `prep_4_...`, unadjusted and optionally covariate-adjusted; corrects across the signature family with the methods named in `corrections_i_want` and writes a summary table plus violin panels |
-| `e1_corr_patterns.m` | Pairwise searchlight correlation maps between condition/contrast images (`searchlight_correlation()`) |
+| `e1_corr_patterns.m` | Pairwise searchlight correlation maps between condition/contrast images (`plugin_searchlight_correlation`, group-mean or within-subject level) |
 
 Minor naming mismatches worth noting in the eventual README (not bugs to fix): `c2g_run_multivariate_mediation_single_trial.m`'s own section header in `a2_set_default_options.m` says "MULTILEVEL_MEDIATION"; `e1_corr_patterns.m`'s internal `%%` title says `e1_corr_patterns_conds.m`.
 
@@ -132,9 +132,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers and `plugin_resample_mask_to_data` (added 2026-12-18), so 28 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), so 29 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-18, after the mask-resampling fix: `c2h`/`c2i` -> `resample_space` now go through `plugin_resample_mask_to_data`, which adds `compare_space`; no other change). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-18, after e1 v1.3: `e1` -> `searchlight_correlation` replaced by `plugin_searchlight_correlation`; earlier the same day the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -148,7 +148,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 28 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the 29 `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -455,10 +455,31 @@ Fixed 2026-12-18 (prep_3a v9.10, c2a v9.1, c2h v1.1, c2i v1.3; prep_3c/c2_SVM in
   have kept 2,342. `compare_space` (dimensions and affine) now decides; >= 0.5 gives 6,871.
   c2a's old check compared a voxel-size vector with the image OBJECT and so always resampled.
 
+`e1_corr_patterns` (v1.3) had the dilating variant (bare `resample_space`, then `apply_mask`) and now uses the helper too.
+
 Studies on fmriprep 2 mm data with the CANlab 2 mm masks were unaffected (identical grid,
 `resample_space` returns exact 0/1 - verified bit-identical). Affected: data at another
 resolution (proj_eBPT_Yoni), and masks on another grid (DISCOVERIE models 2a-2g nsmask runs,
 unreported).
+
+## Searchlight correlation: do not go back to CanlabCore's `searchlight_correlation`
+
+Found 2026-12-18 while fixing `e1_corr_patterns`'s mask; `e1` v1.3 calls the fork helper
+`plugin_searchlight_correlation` instead. CanlabCore's function (as of that date) has two
+defects, both measured on proj_eBPT_Yoni:
+
+- `dat1.dat(searchlight_indx)` indexes a voxels x images matrix with a one-image-long logical
+  vector, which MATLAB applies to the FIRST COLUMN: with several images per object (e1 passed
+  all subjects) every map was subject 1's (max |dr| = 0 against subject 1 alone).
+- `volInfo.xyzlist` is `uint16`, so `xyz - seed` saturates at 0 below the seed: the "sphere"
+  took in every voxel at lower x, y and z at any distance (sphere sizes 77-135 voxels instead
+  of 27-82 in a 555-voxel test region, radius 4).
+
+The helper matches a brute-force `corr` per sphere to 1e-14 (Pearson, Spearman, Kendall;
+group and within level, t and p of the within-level test too). Pearson uses sparse sphere sums
+(A' * X) for all subjects at once: 195 subjects x 62,664 voxels in 3 s (group) / 12 s
+(within), 97,112 voxels within in 22 s; Spearman within ~11 min per pair (ranks per sphere), Kendall group 20 s. e1 results from v1.2 and earlier (proj_erythritol
+4a/4b `*_corr_patterns_*`) are not interpretable. Not yet reported upstream.
 
 ## Conventions for editing these templates
 
