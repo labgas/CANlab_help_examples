@@ -705,6 +705,7 @@ plugin_get_options_for_analysis_script;
 %     tfce_sidedness = 'two'/'one';                                                
 %     tfce_tail = 'pos/neg';
 %     tfce_seed = [integer];                                               
+%     cons2tfce = [con_indices];                                % empty = all contrasts
 % doroi_analysis = true/false;
 %   roi_names = {'x','y','z'};
 %   roi_modelname = 'modelname';
