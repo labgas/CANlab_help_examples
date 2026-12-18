@@ -94,7 +94,14 @@
 % Author: Lukas Van Oudenhove
 % Date:   Leuven, September, 2026
 % -------------------------------------------------------------------------
-% c2h_run_multivariate_mediation.m         v1.0
+% c2h_run_multivariate_mediation.m         v1.1
+%
+% last modified: 2026/12/18
+%
+% v1.1  mediator mask resampled by plugin_resample_mask_to_data: on a grid
+%       difference, not only a voxel-size difference, and re-binarized at >= 0.5
+%       instead of < 1 -> 0, which eroded it (see prep_3a v9.10)
+% v1.0  first version
 % -------------------------------------------------------------------------
 
 
@@ -274,11 +281,7 @@ for c = cons
     % ---- mask the mediator ----------------------------------------------
     if ~isempty(maskname_pdm) && exist(maskname_pdm,'file')
         mk = fmri_mask_image(maskname_pdm,'noverbose');
-        if any(unique(mk.dat) ~= 1), mk.dat(mk.dat > 0) = 1; end
-        if ~isequal(abs(diag(mk.volInfo.mat(1:3,1:3)))', abs(diag(obj_c.volInfo.mat(1:3,1:3)))')
-            mk = resample_space(mk, obj_c);
-            mk.dat(mk.dat < 1) = 0;
-        end
+        mk = plugin_resample_mask_to_data(mk, obj_c, '', 'noverbose');   % v1.1
         nv_before = size(obj_c.dat,1);
         obj_c = apply_mask(obj_c, mk);
         [~,mask_short] = fileparts(maskname_pdm);

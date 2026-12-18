@@ -11,6 +11,7 @@ If you are new to this repo, read this file top to bottom once, then use the [sc
 - [The two script groups](#the-two-script-groups)
 - [Per-study workflow](#per-study-workflow)
 - [Shared data model](#shared-data-model)
+- [Masks and the data grid](#masks-and-the-data-grid)
 - [`a2_set_default_options.m` and the capitalization convention](#a2_set_default_optionsm-and-the-capitalization-convention)
 - [Script reference](#script-reference)
 - [What you need on the MATLAB path](#what-you-need-on-the-matlab-path)
@@ -96,6 +97,17 @@ You do **not** need to explicitly reload `.mat` files before Group 2 scripts. Fr
 - Persisted across scripts as `image_names_and_setup.mat` (DAT, DSGN, directory names, helper function handles `printhdr`/`printstr`), `data_objects.mat` + `data_objects_scaled.mat` (`DATA_OBJ`/`DATA_OBJsc`), and `contrast_data_objects.mat` (`DATA_OBJ_CON*`), all under `resultsdir`.
 
 Because `secondlevel/model_x/results/` is DataLad/git-annex managed, some scripts explicitly `git annex unannex` a `.mat` file before overwriting it (e.g. `prep_1b_prep_behavioral_data.m`, `prep_4_apply_signatures_and_save.m`) to avoid write-permission errors on already-annexed files.
+
+## Masks and the data grid
+
+A mask (`maskname_glm`, `maskname_svm`, `maskname_pdm`) is brought into the space of
+the data by `plugin_resample_mask_to_data` (in `core_scripts_to_run_without_modifying/`),
+called by `prep_3a`, `c2a`, `c2h` and `c2i`. It resamples the mask whenever CanlabCore's
+`compare_space` reports a different grid (dimensions or affine, not only voxel size),
+re-binarizes it at >= 0.5, and prints the mask's voxel count in the report. Check that
+count: on data at the mask's own resolution and grid (fmriprep's 2 mm 97x115x97 grid with
+the CANlab 2 mm masks) the mask is used as is; on any other grid the count tells you what
+the analysis actually covers.
 
 ## `a2_set_default_options.m` and the capitalization convention
 

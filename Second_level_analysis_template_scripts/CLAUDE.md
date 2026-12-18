@@ -132,9 +132,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, so 27 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers and `plugin_resample_mask_to_data` (added 2026-12-18), so 28 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-17, after prep_3a v9.9: no edge change). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-18, after the mask-resampling fix: `c2h`/`c2i` -> `resample_space` now go through `plugin_resample_mask_to_data`, which adds `compare_space`; no other change). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -148,7 +148,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 27 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the 28 `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -435,6 +435,30 @@ predictive direction is orthogonal to the dominant variance components, **no**
 algorithm recovers it - `cv_pcr` r = 0.13, `cv_pls` -0.12, `cv_svr` 0.16, none
 significant. A null from voxel-wise MVPA at these sample sizes therefore does not
 license "no diffuse association exists".
+
+## Mask resampling: do not re-introduce `mask.dat(mask.dat < 1) = 0`
+
+Fixed 2026-12-18 (prep_3a v9.10, c2a v9.1, c2h v1.1, c2i v1.3; prep_3c/c2_SVM in their
+`test_svm_` copies, pending the SVM overhaul) by routing every mask through
+`plugin_resample_mask_to_data`. Two defects, both measured:
+
+- **Erosion.** `resample_space` interpolates linearly, so a resampled binary mask holds
+  fractions wherever a data voxel straddles the mask edge; keeping only values of exactly 1
+  strips a one-voxel shell off every surface. The 2 mm CANlab2023 GM mask on proj_eBPT_Yoni's
+  2.68 mm data: 62,664 -> 38,271 voxels (-39%), mostly thin cortex. Re-binarizing at >= 0.5
+  keeps the volume.
+- **Missed grid offsets.** The scripts resampled only when the VOXEL SIZE differed. A 2 mm
+  mask on the FSL/MNI 91x109x91 grid (voxel centres on even mm) and fmriprep's 2 mm
+  97x115x97 grid (centres on odd half-mm) have the same voxel size, so nothing was resampled
+  here and `apply_mask` resampled internally, keeping every non-zero voxel: DILATION
+  (`stress_neurosyn_mask.nii` 7,317 -> 15,547). Had it been resampled here, `< 1 -> 0` would
+  have kept 2,342. `compare_space` (dimensions and affine) now decides; >= 0.5 gives 6,871.
+  c2a's old check compared a voxel-size vector with the image OBJECT and so always resampled.
+
+Studies on fmriprep 2 mm data with the CANlab 2 mm masks were unaffected (identical grid,
+`resample_space` returns exact 0/1 - verified bit-identical). Affected: data at another
+resolution (proj_eBPT_Yoni), and masks on another grid (DISCOVERIE models 2a-2g nsmask runs,
+unreported).
 
 ## Conventions for editing these templates
 

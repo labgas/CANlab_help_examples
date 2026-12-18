@@ -1,9 +1,9 @@
 # CANlab_help_examples (LaBGAS fork) — dependency overview
 
 > **Generated file — do not edit.** Regenerate with
-> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 27 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
+> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 28 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
-> Generated 2026-12-17 by MATLAB 2021a.
+> Generated 2026-12-18 by MATLAB 2021a.
 
 This document records which **external** functions each file calls and which
 repository those live in. Calls that resolve back into this repository, and
@@ -37,8 +37,8 @@ than guessed:
 | `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 21 | 3 |
 | `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 20 |
 | `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 5 |
-| `c2h_run_multivariate_mediation` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 9 | 1 |
-| `c2i_dice_conjunction` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 17 | 6 |
+| `c2h_run_multivariate_mediation` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 8 | 1 |
+| `c2i_dice_conjunction` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 16 | 6 |
 | `d10_signature_riverplots` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 4 | 0 |
 | `d_signature_responses_generic` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `e1_corr_patterns` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 11 | 0 |
@@ -49,11 +49,12 @@ than guessed:
 | `mvpa_reg_cov_require_resampling_fix` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `mvpa_reg_cov_stability_from_boot` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `mvpa_reg_cov_tuned_nested` | Second_level_analysis_template_scripts | CanlabCore | 6 | 4 |
+| `plugin_resample_mask_to_data` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `prep_1_set_conditions_contrasts_colors` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `prep_1b_prep_behavioral_data` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `prep_2_load_image_data_and_save` | Second_level_analysis_template_scripts | CanlabCore, ComBatHarmonization, LaBGAScore, canlab_single_trials, spm12 | 11 | 1 |
 | `prep_3_calc_univariate_contrast_maps_and_save` | Second_level_analysis_template_scripts | CanlabCore, ComBatHarmonization, LaBGAScore | 6 | 0 |
-| `prep_3a_run_second_level_regression_and_save` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 35 | 4 |
+| `prep_3a_run_second_level_regression_and_save` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 36 | 4 |
 | `prep_3c_run_SVMs_on_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 5 |
 | `prep_3f_create_fmri_data_single_trial_object` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, canlab_single_trials | 4 | 2 |
 | `prep_3g_create_fmri_data_runwise_contrast_object` | Second_level_analysis_template_scripts | CanlabCore, canlab_single_trials | 2 | 1 |
@@ -63,7 +64,7 @@ than guessed:
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 233 | 70 |
+| CanlabCore | 235 | 71 |
 | LaBGAScore | 34 | 14 |
 | ooFmriDataObjML | 24 | 15 |
 | canlab_single_trials | 4 | 2 |
@@ -217,7 +218,6 @@ No external dependencies.
 - `get_wh_image` *(@image_vector)*
 - `group` *(@group)* — `dotcall`
 - `load_atlas`
-- `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 
 **LaBGAScore**
 
@@ -242,7 +242,6 @@ No external dependencies.
 - `get_wh_image` *(@image_vector)*
 - `load_atlas`
 - `region` *(@region)*
-- `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
 - `threshold` *(@atlas)* — `dotcall`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
@@ -388,6 +387,15 @@ No external dependencies.
 - `rmse` *(@loss)* — `dotcall`
 - `weight_map_object` *(@predictive_model)*
 
+### `plugin_resample_mask_to_data`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/plugin_resample_mask_to_data.m`
+
+**CanlabCore**
+
+- `compare_space` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
+- `resample_space` *(@image_vector)* — `ambiguous_within_repo`, 2 candidates
+
 ### `prep_1_set_conditions_contrasts_colors`
 
 `Second_level_analysis_template_scripts/b_copy_to_local_scripts_dir_and_modify/prep_1_set_conditions_contrasts_colors.m`
@@ -464,6 +472,7 @@ No external dependencies.
 - `atlas2region` *(@atlas)*
 - `barplot_columns`
 - `canlab_results_fmridisplay`
+- `compare_space` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `create_figure`
 - `downsample_parcellation` *(@atlas)* — `dotcall`
 - `fmri_mask_image` *(@fmri_mask_image)*

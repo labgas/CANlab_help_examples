@@ -218,10 +218,15 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v9.0
+% c2a_second_level_regression.m         v9.1
 %
-% last modified: 2026/12/17
+% last modified: 2026/12/18
 %
+% v9.1  The mask is brought into the t-map's space by plugin_resample_mask_to_data,
+%       re-binarized at >= 0.5 instead of < 1 -> 0, which eroded it by a voxel
+%       whenever it was resampled. The old check compared a voxel size with the
+%       image object, so it resampled every time; harmless on the mask's own grid,
+%       erosion on any other (see prep_3a v9.10).
 % v9.0  TFCE maps are SIGNED. A two-sided TFCE is max(TFCE(+t), TFCE(-t)) >= 0,
 %       so every TFCE cluster used to be drawn in one colour scale and listed
 %       under "Positive Effects", whatever its direction. LaBGAScore's
@@ -851,14 +856,12 @@ for c = 1:size(results, 2) % number of contrasts or conditions
             
             t = apply_mask(t,brainmask);    % re-apply brainmask just to be sure
             
-            if exist('maskname_short','var')
-                voxelsize_glmmask = diag(glmmask.volInfo.mat(1:3, 1:3))';
-                if ~isequal(voxelsize_glmmask,t)
-                    glmmask = resample_space(glmmask,t);
-                end
+            if exist('maskname_short','var') && exist('glmmask','var')
+                % v9.1: resample only when the grids differ (the old check compared a
+                % voxel size with the image object, so it always resampled) and
+                % re-binarize at >= 0.5 instead of < 1 -> 0, which eroded the mask
+                glmmask = plugin_resample_mask_to_data(glmmask, t, maskname_short);
             end
-        
-            glmmask.dat(glmmask.dat < 1) = 0;   % re-binarize mask, resample_space causes non-zero non-one values at inner cortical boundaries
 
             if apply_mask_before_fdr
                 t = apply_mask(t, glmmask);

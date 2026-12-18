@@ -93,10 +93,13 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2i_dice_conjunction.m         v1.2
+% c2i_dice_conjunction.m         v1.3
 %
-% last modified: 2026/12/16
+% last modified: 2026/12/18
 %
+% v1.3  glmmask resampled by plugin_resample_mask_to_data: on a grid difference,
+%       not only a voxel-size difference, and re-binarized at >= 0.5 instead of
+%       < 1 -> 0, which eroded it (see prep_3a v9.10)
 % v1.2  dc_mode 'vs_reference': two groups each against a shared reference
 %       group (conjunction only; see above)
 % v1.1  conjunction region tables labelled with atlasname_glm at
@@ -367,10 +370,7 @@ for c = dc_cons
 
             % MASK THE DATA: t-maps, TFCE and Dice then share one voxel space
             if ~isempty(glmmask)
-                m = glmmask;
-                if ~isequal(abs(diag(m.volInfo.mat(1:3,1:3)))', abs(diag(obj.volInfo.mat(1:3,1:3)))')
-                    m = resample_space(m, obj); m.dat(m.dat < 1) = 0;
-                end
+                m = plugin_resample_mask_to_data(glmmask, obj, maskname_short);   % v1.3
                 obj = apply_mask(obj, m);
             end
 
@@ -445,10 +445,7 @@ for c = dc_cons
             for f = 1:2
                 ts{f} = get_wh_image(RS{f}.regression_stats_results{c}.t, dc_image_idx(f));
                 if ~isempty(glmmask)
-                    m = glmmask;
-                    if ~isequal(abs(diag(m.volInfo.mat(1:3,1:3)))', abs(diag(ts{f}.volInfo.mat(1:3,1:3)))')
-                        m = resample_space(m, ts{f}); m.dat(m.dat < 1) = 0;
-                    end
+                    m = plugin_resample_mask_to_data(glmmask, ts{f}, maskname_short);   % v1.3
                     ts{f} = apply_mask(ts{f}, m);
                 end
             end

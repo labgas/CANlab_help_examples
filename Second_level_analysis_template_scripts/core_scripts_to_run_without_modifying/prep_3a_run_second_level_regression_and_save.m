@@ -509,10 +509,18 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.9
+% prep_3a_run_second_level_regression_and_save.m         v9.10
 %
-% last modified: 2026/12/17
+% last modified: 2026/12/18
 %
+% v9.10 Masks are brought into the data space by plugin_resample_mask_to_data:
+%       resampled whenever compare_space says the GRIDS differ (before: only when
+%       the voxel size differed, which missed a mask on a grid offset by half a
+%       voxel; apply_mask then dilated it) and re-binarized at >= 0.5 (before:
+%       < 1 -> 0, which stripped a one-voxel shell off the mask: the 2 mm GM mask
+%       lost 39% of its voxels on 2.68 mm data). Same for the TFCE input mask
+%       and the parcelwise atlas check. Data on the mask's own grid (fmriprep
+%       2 mm with the CANlab 2 mm masks) give identical results.
 % v9.9  ROI inference for 'onesample' designs, which was skipped before: the roi
 %       means are tested against zero, with Hotelling's T2 across the roi set and
 %       a one-sample t-test per roi, in the same tables (effect 'intercept').
@@ -1519,10 +1527,10 @@ for c = 1:kc
     if ~dorobfit_parcelwise
         
         if exist('maskname_short','var')
-            voxelsize_glmmask = abs(diag(glmmask.volInfo.mat(1:3, 1:3)))';
-            if ~isequal(voxelsize_glmmask,voxelsize_cat_obj)
-                glmmask = resample_space(glmmask,cat_obj);
-                glmmask.dat(glmmask.dat < 1) = 0; % re-binarize mask, resample_space causes non-zero non-one values at inner cortical boundaries
+            % v9.10: compare_space (grid, not voxel size) decides, and the mask is
+            % re-binarized at >= 0.5 instead of < 1 -> 0, which eroded it by a voxel
+            [glmmask, glmmask_resampled] = plugin_resample_mask_to_data(glmmask, cat_obj, maskname_short);
+            if glmmask_resampled
                 
                 if c == 1
                 
@@ -1547,8 +1555,7 @@ for c = 1:kc
         
         if exist('combined_atlas','var')
             
-            voxelsize_atlas = abs(diag(combined_atlas.volInfo.mat(1:3, 1:3)))';
-            if ~isequal(voxelsize_atlas,voxelsize_cat_obj)
+            if any(compare_space(combined_atlas, cat_obj) == [1 2])   % v9.10: grid, not voxel size
                 combined_atlas = resample_space(combined_atlas,cat_obj);
                 
                 if c == 1
@@ -1575,14 +1582,7 @@ for c = 1:kc
             if doneurotransmitter_maps
                     
                 glmmask = fmri_mask_image(combined_atlas);
-                voxelsize_glmmask = abs(diag(glmmask.volInfo.mat(1:3, 1:3)))';
-                voxelsize_cat_obj = abs(diag(cat_obj.volInfo.mat(1:3, 1:3)))';
-                
-                if ~isequal(voxelsize_glmmask,voxelsize_cat_obj)
-                    glmmask = resample_space(glmmask,cat_obj);
-                    glmmask.dat(glmmask.dat < 1) = 0; % re-binarize mask, resample_space causes non-zero non-one values at inner cortical boundaries
-                    
-                end
+                glmmask = plugin_resample_mask_to_data(glmmask, cat_obj, 'atlas mask');   % v9.10
                     
             end
   
@@ -2462,13 +2462,7 @@ for c = 1:kc
             end
             cat_obj_tfce = cat_obj;
             if mask_tfce_input && exist('glmmask','var') && ~isempty(glmmask)
-                glmmask_tfce = glmmask;
-                vs_m = abs(diag(glmmask_tfce.volInfo.mat(1:3,1:3)))';
-                vs_d = abs(diag(cat_obj.volInfo.mat(1:3,1:3)))';
-                if ~isequal(vs_m, vs_d)
-                    glmmask_tfce = resample_space(glmmask_tfce, cat_obj);
-                    glmmask_tfce.dat(glmmask_tfce.dat < 1) = 0;
-                end
+                glmmask_tfce = plugin_resample_mask_to_data(glmmask, cat_obj, maskname_short, 'noverbose');   % v9.10
                 n_before_tfce = size(cat_obj_tfce.dat,1);
                 cat_obj_tfce = apply_mask(cat_obj_tfce, glmmask_tfce);
                 fprintf(['\nTFCE input masked with %s: %d of %d voxels (%.1f%%).\n' ...
