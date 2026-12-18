@@ -479,7 +479,7 @@ The helper matches a brute-force `corr` per sphere to 1e-14 (Pearson, Spearman, 
 group and within level, t and p of the within-level test too). Pearson uses sparse sphere sums
 (A' * X) for all subjects at once: 195 subjects x 62,664 voxels in 3 s (group) / 12 s
 (within), 97,112 voxels within in 22 s; Spearman within ~11 min per pair (ranks per sphere), Kendall group 20 s. e1 results from v1.2 and earlier (proj_erythritol
-4a/4b `*_corr_patterns_*`) are not interpretable. Not yet reported upstream.
+4a/4b `*_corr_patterns_*`) are not interpretable. Reported upstream in canlab/CanlabCore#95 (2026-12-18), which also removes `searchlight_disti_Lukas`.
 
 ## Conventions for editing these templates
 
