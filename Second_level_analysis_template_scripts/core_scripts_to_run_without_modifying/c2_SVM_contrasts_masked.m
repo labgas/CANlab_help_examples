@@ -43,6 +43,22 @@
 %
 % * k_threshold_svm             extent threshold for both corrected and uncorrected display items
 %
+% * dobootstrap_svm, boot_n_svm   bootstrap the SVM weights (predictive_model 
+%                                 engine: HERE, on the model prep_3c saved, with
+%                                 whole subjects resampled; legacy engines: in prep_3c)
+%
+% * boot_seed_svm                 seed for the bootstrap, default cv_seed_svm
+%
+% * dostabilityselection_svm      stability selection from the bootstrap weights 
+%                                 (predictive_model engine), no extra fits
+%
+%       * stab_threshold_svm      selection frequency for "stable", default 0.9 (> 0.5)
+%       * stab_EV_svm             target expected number of false selections, default 1
+%       * stab_k_svm              top-k voxels by |w| per resample; leave EMPTY
+%                                 to derive it from stab_threshold_svm and
+%                                 stab_EV_svm (Meinshausen & Buhlmann 2010):
+%                                 k = sqrt((2*pi - 1) * p * E(V))
+%
 % * atlasname_svm: atlas object used for labeling regions
 %
 %       1. atlas name from load_atlas.m for different atlas than
@@ -81,10 +97,25 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2_SVM_contrasts_masked.m         v8.1
+% c2_SVM_contrasts_masked.m         v9.0
 %
-% last modified: 2026/08/14
+% last modified: 2026/12/19
 %
+% v9.0  Reads prep_3c v9.0's default engine, ml_method_svm = 'predictive_model':
+%       forced-choice accuracy with CI and permutation p per contrast; two-choice
+%       ROC and cross-classification from the saved fold models
+%       (svm_contrasts_cross_classify); bootstrap of the saved full-data model
+%       with whole subjects resampled, seeded, with a p-floor check; stability
+%       selection from the bootstrap weights with k derived from a target E(V).
+%       Bootstrap and stability results go to their own file,
+%       c2_svm_bootstrap_<prep_3c results file>.mat. 'zscorevoxels' results
+%       are found under scaling_z_score_voxels (prep_3c v9.0).
+%       The engine is read from the results themselves, not ml_method_svm:
+%       after prep_3c in the same session the results are reused from the
+%       workspace, and s0/a2 has reset ml_method_svm by then. The bootstrap
+%       map is the full-data weight map prep_3c cached, with the bootstrap p
+%       and FDR sig attached (a second weight_map_object call errors in
+%       CanlabCore 2026-12, see the comment there).
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -138,6 +169,11 @@ results_suffix = '';        % suffix added to .mat file with saved results
 %       cons2boot_svm = [contrast_indices];
 % dosearchlight_svm: true/false
 %       cons2searchlight_svm: [contrast_indices]
+% dostabilityselection_svm = true/false;   % predictive_model engine
+%       stab_threshold_svm = 0.9;
+%       stab_EV_svm = 1;
+%       stab_k_svm = [];
+% boot_seed_svm = [integer];
 
 % SET CUSTOM OPTIONS FOR THIS SCRIPT
 
@@ -174,8 +210,8 @@ switch myscaling_svm
         scaling_string = 'scaling_z_score_conditions';
 
     case 'zscorevoxels'
-        fprintf('\nZ-scored each condition image for each subject before SVM\n\n');
-        scaling_string = 'scaling_z_score_conditions';
+        fprintf('\nZ-scored each voxel across images before SVM\n\n');
+        scaling_string = 'scaling_z_score_voxels';   % v9.0, as prep_3c v9.0
 
     otherwise
         error('\nincorrect scaling option %s specified in myscaling_svm option in a2_set_default_options.\nChoose between "raw", "subjectnorm", "imagenorm", "zscoreimages", or "zscorevoxels"\n\n', myscaling_svm);
@@ -311,7 +347,33 @@ end
 % condition. You want to test the average of the first 4 vs. the average of
 % the last 4 when you caculate test accuracy.
 
+% Infer the engine from the results themselves. When prep_3c ran earlier in
+% the same session, svm_stats_results is reused from the workspace without
+% loading the file, and s0/a2 has meanwhile reset ml_method_svm to its default.
+r1 = svm_stats_results{find(~cellfun(@isempty, svm_stats_results), 1)};
+if isstruct(r1) && all(isfield(r1, {'metrics', 'pm_full'}))
+    ml_method_svm = 'predictive_model';
+elseif isstruct(r1) && isfield(r1, 'cvGS')
+    ml_method_svm = 'oofmridataobj';
+else
+    ml_method_svm = 'predict';
+end
+clear r1
+
+if strcmpi(ml_method_svm, 'predictive_model')
+    if exist('maskname_short', 'var')
+        svmmask = fmri_mask_image(maskname_svm, 'noverbose');
+    else
+        svmmask = []; maskname_short = '';
+    end
+    if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm), dostabilityselection_svm = false; end
+end
+
 switch ml_method_svm
+    
+    case 'predictive_model'
+        [dist_from_hyperplane, Y, svm_dist_pos_neg, svm_dist_pos_neg_matrix] = svm_contrasts_cross_classify(DAT, DATA_OBJ, svm_stats_results, ...
+            'mask', svmmask, 'maskname', maskname_short, 'scaling', myscaling_svm);
     
     case 'predict'
         [dist_from_hyperplane, Y, svm_dist_pos_neg, svm_dist_pos_neg_matrix] = plugin_svm_contrasts_get_results_per_subject(DAT, svm_stats_results, DATA_OBJ);
@@ -350,6 +412,10 @@ if dobootstrap_svm
     region_objs_bs_unc = cell(1,kc);
     region_tables_bs_fdr = cell(1,kc);
     region_tables_bs_unc = cell(1,kc);
+    
+    if strcmpi(ml_method_svm, 'predictive_model')
+        bootstrap_svm_stats = cell(1,kc);   % filled below; prep_3c no longer bootstraps this engine
+    end
     
 end
 
@@ -402,6 +468,92 @@ for c = 1:kc
     end
     
     drawnow nocallbacks; 
+    
+    %%
+    % *PREDICTIVE_MODEL ENGINE: ACCURACY, PERMUTATION, BOOTSTRAP AND STABILITY*
+    
+    if strcmpi(ml_method_svm, 'predictive_model')
+        
+        R_c = svm_stats_results{c};
+        m = R_c.metrics;
+        fprintf('\nForced choice (primary): %.1f%% of %d subjects, 95%% CI %.1f-%.1f, binomial p = %.2g', ...
+            m.fc, m.n, m.fc_ci(1), m.fc_ci(2), m.fc_p);
+        if R_c.perm.n > 0
+            fprintf('; permutation p = %.4g (%d within-subject permutations)\n', R_c.perm.p, R_c.perm.n);
+        else
+            fprintf('; no permutation test (nperm_svm = 0)\n');
+        end
+        fprintf('Single interval: balanced accuracy %.1f%% (sensitivity %.1f, specificity %.1f), AUC %.3f; d_within %.2f\n', ...
+            m.bal_acc, m.sens, m.spec, m.auc, m.d_within);
+        fprintf('C: %s; training accuracy at C = 1: %.1f%%\n\n', ...
+            local_ifelse_c2(R_c.options.tune, sprintf('tuned, C_best = %.3g', R_c.C_best), 'fixed at 1'), R_c.separability.train_acc);
+        
+        if dobootstrap_svm && (isempty(cons2boot_svm) || ismember(c, cons2boot_svm))
+            
+            fprintf('\n\n');
+            printhdr('Bootstrapping the SVM prep_3c saved (whole subjects resampled)');
+            fprintf('\n\n');
+            t0_boot = tic;
+            
+            [cat_obj_bs, info_bs] = svm_contrasts_get_data(DAT, DATA_OBJ, c, 'mask', svmmask, ...
+                'maskname', maskname_short, 'scaling', myscaling_svm, 'verbose', false);
+            X_bs = double(cat_obj_bs.dat'); Y_bs = info_bs.Y;
+            if numel(Y_bs) ~= numel(R_c.Y) || any(Y_bs ~= R_c.Y) || size(X_bs, 2) ~= size(R_c.fold_w, 1)
+                error('c2: contrast %d rebuilt differently from prep_3c. Copy maskname_svm and myscaling_svm from the prep_3c script.', c);
+            end
+            
+            pm_bs = R_c.pm_full;
+            pm_bs.use_parallel = true;
+            if ~exist('boot_seed_svm', 'var') || isempty(boot_seed_svm), boot_seed_svm = R_c.options.seed; end
+            mvpa_reg_cov_require_resampling_fix('c2 SVM bootstrap');
+            pm_bs.random_state = boot_seed_svm;
+            pm_bs = bootstrap(pm_bs, X_bs, Y_bs, 'nboot', boot_n_svm, 'groups', info_bs.subj);
+            
+            % The weight map prep_3c cached on the full-data model (bootstrap does
+            % not change weights.w), with the bootstrap p and FDR sig attached.
+            % Not weight_map_object(pm_bs, ...) again: CanlabCore (2026-12) appends to
+            % .history as a row there and as a column in fit/bootstrap, so the 1x2
+            % history prep_3c saved becomes 2x2 here and weight_map_object errors
+            % ("ambiguous dimension"); .history is read-only.
+            wobj = pm_bs.weights.weight_obj;
+            if isfield(pm_bs.weights, 'p') && ~isempty(pm_bs.weights.p), wobj.p = pm_bs.weights.p(:); end
+            if isfield(pm_bs.weights, 'fdr_sig') && ~isempty(pm_bs.weights.fdr_sig), wobj.sig = logical(pm_bs.weights.fdr_sig(:)); end
+            
+            % THE P FLOOR: a bootstrap p cannot go below 2/(nboot+1)
+            pfloor = 2 / (boot_n_svm + 1);
+            n_at_floor = sum(wobj.p <= pfloor * (1 + 1e-12));
+            fprintf('\nbootstrap (%d resamples, seed %d): %d of %d voxels at the p floor 2/(nboot+1) = %.5f (%.1f%%)\n', ...
+                boot_n_svm, boot_seed_svm, n_at_floor, numel(wobj.p), pfloor, 100 * n_at_floor / numel(wobj.p));
+            if n_at_floor > 0.5 * numel(wobj.p)
+                fprintf(['  MOST VOXELS ARE AT THE FLOOR: the weights barely vary across resamples, so the\n' ...
+                         '  FDR map below is not interpretable. Read the stability selection map instead.\n']);
+            end
+            
+            ss_c = [];
+            if dostabilityselection_svm
+                if ~exist('stab_threshold_svm', 'var') || isempty(stab_threshold_svm), stab_threshold_svm = 0.9; end
+                if stab_threshold_svm <= 0.5, error('stab_threshold_svm must exceed 0.5 (got %.2f).', stab_threshold_svm); end
+                if ~exist('stab_EV_svm', 'var') || isempty(stab_EV_svm), stab_EV_svm = 1; end
+                n_feat = size(X_bs, 2);
+                if ~exist('stab_k_svm', 'var') || isempty(stab_k_svm)
+                    k_c = max(1, min(n_feat, floor(sqrt((2 * stab_threshold_svm - 1) * n_feat * stab_EV_svm))));
+                else
+                    k_c = stab_k_svm;
+                end
+                fprintf('stability selection: k = %d, pi = %.2f, p = %d -> E(V) <= %.2f\n', k_c, stab_threshold_svm, ...
+                    n_feat, k_c^2 / ((2 * stab_threshold_svm - 1) * n_feat));
+                ss_c = mvpa_reg_cov_stability_from_boot(pm_bs, X_bs, Y_bs, cat_obj_bs, ...
+                    'nstab', boot_n_svm, 'k', k_c, 'threshold', stab_threshold_svm);
+                fprintf('stability selection: %d of %d voxels stable at frequency >= %.2f\n', ss_c.n_stable, n_feat, stab_threshold_svm);
+            end
+            
+            bootstrap_svm_stats{c} = struct('weight_obj', wobj, 'pm', pm_bs, 'stability', ss_c, ...
+                'nboot', boot_n_svm, 'seed', boot_seed_svm, 'n_at_p_floor', n_at_floor);
+            clear pm_bs X_bs cat_obj_bs info_bs wobj
+            fprintf('Bootstrap done in %.1f min\n', toc(t0_boot) / 60);
+        end
+        
+    end % predictive_model engine
         
     
     if dobootstrap_svm
@@ -585,6 +737,33 @@ for c = 1:kc
                     drawnow nocallbacks;
 
                 end % conditional montage plot if there are regions to show
+                
+            % STABILITY SELECTION (predictive_model engine)
+            
+            if isfield(bs_stats, 'stability') && ~isempty(bs_stats.stability)
+                
+                fprintf('\n\n');
+                printhdr('Stability selection');
+                fprintf('\n\n');
+                
+                ssc = bs_stats.stability;
+                fobj = ssc.freq_obj;
+                fobj.dat(fobj.dat < ssc.threshold) = 0;
+                if any(fobj.dat)
+                    r = region(fobj, 'noverbose');
+                    o2 = montage(r, 'colormap', 'maxcolor', [1 1 0], 'mincolor', [.9 .4 0]);
+                    o2 = title_montage(o2, 5, sprintf('%s selection frequency >= %.2f (top-%d)', analysisname, ssc.threshold, ssc.k));
+                    figtitle = sprintf('%s_%s_stability_montage_%s_%s', analysisname, results_suffix, mask_string, scaling_string);
+                    set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+                    snapnow;
+                        if save_figures_svm, plugin_save_figure; end
+                    clear o2 r figtitle
+                    drawnow nocallbacks;
+                else
+                    fprintf('\nNo voxel reaches selection frequency %.2f\n', ssc.threshold);
+                end
+                
+            end
             
         end % if loop cons2boot
         
@@ -596,7 +775,7 @@ for c = 1:kc
     
     % NEEDS FURTHER TESTING!!!
     
-    if dosearchlight_svm
+    if dosearchlight_svm && ~strcmpi(ml_method_svm, 'predictive_model')
         
         if isempty(cons2searchlight_svm) || ismember(c,cons2searchlight_svm)
             
@@ -808,6 +987,18 @@ if dosavesvmstats
         savefilenamedata = fullfile(resultsdir, ['svm_stats_results_contrasts_', scaling_string, '_', results_suffix,'.mat']);
     end
     
+    if strcmpi(ml_method_svm, 'predictive_model')
+        
+        % own file, so a later prep_3c run cannot overwrite it (as c2a v8.6)
+        if dobootstrap_svm
+            [~, bn] = fileparts(savefilenamedata);
+            bsfile = fullfile(resultsdir, ['c2_svm_bootstrap_' bn '.mat']);
+            save(bsfile, 'bootstrap_svm_stats', 'region_objs_bs_fdr', 'region_objs_bs_unc', 'region_tables_bs_fdr', 'region_tables_bs_unc', '-v7.3');
+            fprintf('\nSaved bootstrap, stability and region results to %s\n', bsfile);
+        end
+        
+    else
+    
     if dosearchlight_svm
         save(savefilenamedata, 'fmri_data_objs_sl_fdr','fmri_data_objs_sl_unc','region_objs_sl_fdr', 'region_objs_sl_unc', 'region_tables_sl_fdr', 'region_tables_sl_unc','-append');
         fprintf('\nAdded searchlight results to saved svm_stats_results\n');
@@ -816,6 +1007,8 @@ if dosavesvmstats
     if dobootstrap_svm
         save(savefilenamedata, 'region_objs_bs_fdr', 'region_objs_bs_unc', 'region_tables_bs_fdr', 'region_tables_bs_unc','-append');
         fprintf('\nAdded bootstrapped results to saved svm_stats_results\n');
+    end
+    
     end
     
 end
@@ -944,3 +1137,10 @@ end
 disp('Cohen''s d for training and transfer');
 print_matrix(svm_cohens_d_train_transfer, trainnames, xtick_text(1:ntrain));
 
+
+%% LOCAL FUNCTIONS
+% -------------------------------------------------------------------------
+
+function v = local_ifelse_c2(c, a, b)
+if c, v = a; else, v = b; end
+end

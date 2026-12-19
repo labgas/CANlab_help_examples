@@ -28,10 +28,12 @@
 % publish('prep_3c_run_SVMs_on_contrasts_masked','outputDir',htmlsavedir).
 %
 % *NOTE:* 
-%   when bootstrapping or running searchlight analysis, the predict()
-%   function will produce a lot of verbose output (even though verbose is
-%   set to 0), hence you may want to run with the save_figures_svm_unthresh
-%   option set to true rather than publishing
+%   with the default engine (ml_method_svm = 'predictive_model') this script
+%   cross-validates and permutation-tests; weight-map inference (bootstrap,
+%   stability selection) runs in c2_SVM_contrasts_masked, on the model saved
+%   here, and is only worth paying for once the permutation test here says the
+%   classifier beats chance (same split as prep_3a/c2a). The legacy engines
+%   still bootstrap here.
 %
 % To get thresholded results reports after bootstrapping and/or searchlight analysis, publish c2_SVM_contrasts_masked
 %
@@ -112,10 +114,47 @@
 %
 % * *ml_method_svm*
 %
-%       1. _'oofmridataobj'_
+%       1. _'predictive_model'_ DEFAULT since v9.0
+%           linear SVM (fitclinear via CanlabCore's @predictive_model, 
+%           algorithm 'linear_svm') in svm_contrasts_predictive_model.m:
+%           subject-grouped outer folds, stratified on the between-person 
+%           group if DAT.BETWEENPERSON.group exists; C tuned per outer fold
+%           by an inner CV on the training subjects; forced-choice accuracy
+%           as the primary metric; within-subject permutation test of the 
+%           whole procedure. Options below marked (pm).
+%       2. _'oofmridataobj'_ LEGACY, kept to reproduce earlier results
 %           use @bogpetre's object-oriented method https://github.com/canlab/ooFmriDataObj.m
-%       2. _'predict'_
+%       3. _'predict'_ LEGACY, kept to reproduce earlier results. NOTE its
+%           'EstimateParams' picks C = eps (Spider gridsel over ungrouped 
+%           folds), i.e. the class-mean-difference classifier, 9-10 points
+%           below the SVM in forced choice on proj_eBPT_Yoni
 %           use CANlab's predict function https://github.com/canlab/CanlabCore/blob/master/CanlabCore/%40fmri_data/predict.m
+%
+% * *tune_C_svm* (pm)                       true (default) tunes C by nested CV;
+%                                           false fixes C = 1. Benchmarked on 
+%                                           proj_eBPT_Yoni model_1 (n = 195,
+%                                           2026-12-18): no difference with
+%                                           whole-brain masks (the images are 
+%                                           separable, any C above a small 
+%                                           threshold gives one classifier), 
+%                                           +2 points on average (up to +6) 
+%                                           with 500-2000 voxel masks, at ~11x
+%                                           the cost of one fit. The report 
+%                                           prints the training accuracy at 
+%                                           C = 1 to show which case applies.
+%
+% * *nfolds_svm*, *inner_k_svm* (pm)        outer and inner fold counts, default 5 and 4
+%
+% * *repeat_folds_svm* (pm)                 outer CV repeats with different fold 
+%                                           seeds, default 1; decision values are 
+%                                           averaged over repeats, the permutation 
+%                                           test uses repeat 1
+%
+% * *cv_seed_svm* (pm)                      integer seed for folds and permutations
+%
+% * *nperm_svm* (pm)                        permutations (within-subject label 
+%                                           swaps), default 1000, 5000 for 
+%                                           publication; 0 skips the test
 %
 %
 % *MANDATORY OPTIONS TO BE SPECIFIED IN THIS SCRIPT*
@@ -130,10 +169,29 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3c_run_SVMs_on_contrasts_masked.m         v8.1
+% prep_3c_run_SVMs_on_contrasts_masked.m         v9.0
 %
-% last modified: 2026/08/14
+% last modified: 2026/12/19
 %
+% v9.0  New default engine ml_method_svm = 'predictive_model'
+%       (svm_contrasts_predictive_model.m), after a benchmark of all three
+%       engines on identical subject-grouped folds (proj_eBPT_Yoni model_1,
+%       2026-12-18; svm_contrasts_benchmark.m): once the folds are grouped by
+%       subject and C is not degenerate, fitclinear, fitcsvm and legacy predict
+%       at C = 1 agree to within seed noise. The legacy 'EstimateParams' C = eps
+%       is 9-10 points worse, and @predictive_model's crossval with
+%       cv_splitter.repeated_kfold is not grouped (pair leakage). Forced choice
+%       is the primary metric; permutation test of the whole procedure; the
+%       model refit on all images is saved for c2 to bootstrap.
+%       Masks go through plugin_resample_mask_to_data (grid check, >= 0.5
+%       re-binarization; the old < 1 -> 0 eroded the mask by a voxel).
+%       'zscorevoxels' now z-scores voxels (it called 'zscoreimages').
+%       options_needed keeps only the options every study's a2 defines; the
+%       options new in v9.0 get guarded defaults instead (as prep_3a), since a
+%       missing option makes plugin_get_options_for_analysis_script run the
+%       generic a2 and reset ALL options (myscaling_svm included) to its values.
+%       The legacy searchlight is skipped with a warning once CanlabCore drops
+%       searchlight_disti_Lukas (canlab/CanlabCore#95).
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -190,12 +248,39 @@ results_suffix = ''; % adds a suffix of your choice to .mat file with results th
 % NOTES
 % 1. do NOT delete this option, leave empty if not needed
 
+% options_needed lists only options every study's a2 defines. If one is
+% missing, plugin_get_options_for_analysis_script runs the generic fork
+% a2_set_default_options, which resets EVERY option (e.g. myscaling_svm) to
+% the generic value, not just the missing one. Options added in v9.0 are
+% therefore not listed here but get guarded defaults below, as in prep_3a:
+% a study a2 that predates them keeps working, and its own values stand.
 options_needed = {'dosavesvmstats', 'dobootstrap_svm', 'boot_n_svm', 'holdout_set_method_svm', 'holdout_set_type_svm', 'nfolds_svm', 'ml_method_svm'};  % Options we are looking for. Set in a2_set_default_options
 options_exist = cellfun(@exist, options_needed); 
 
-option_default_values = {true false 5000 'onesample' 'kfold' 5 'oofmridataobj'};
+option_default_values = {true false 5000 'onesample' 'kfold' 5 'predictive_model'};
 
 plugin_get_options_for_analysis_script;
+
+% Guarded defaults for options added in v9.0 (set in a2_set_default_options
+% from v9.0 on; older study copies of a2 lack them)
+if ~exist('tune_C_svm', 'var') || isempty(tune_C_svm),                               tune_C_svm = true; end
+if ~exist('inner_k_svm', 'var') || isempty(inner_k_svm),                             inner_k_svm = 4; end
+if ~exist('repeat_folds_svm', 'var') || isempty(repeat_folds_svm),                   repeat_folds_svm = 1; end
+if ~exist('cv_seed_svm', 'var') || isempty(cv_seed_svm),                             cv_seed_svm = 20261218; end
+if ~exist('nperm_svm', 'var') || isempty(nperm_svm),                                 nperm_svm = 1000; end
+if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm),   dostabilityselection_svm = false; end
+if ~exist('dosearchlight_svm', 'var') || isempty(dosearchlight_svm),                 dosearchlight_svm = false; end
+if ~exist('save_figures_svm_unthresh', 'var') || isempty(save_figures_svm_unthresh), save_figures_svm_unthresh = false; end
+if ~exist('parallelstr_svm', 'var') || isempty(parallelstr_svm),                     parallelstr_svm = 'parallel'; end
+
+% The legacy engines' searchlight calls CanlabCore's searchlight_disti_Lukas,
+% which canlab/CanlabCore#95 removes (ungrouped folds, C = eps). The
+% predictive_model engine skips the searchlight until its replacement is in.
+if dosearchlight_svm && ~strcmpi(ml_method_svm, 'predictive_model') && ~exist('searchlight_disti_Lukas', 'file')
+    warning('prep_3c:searchlight', ['dosearchlight_svm is set, but searchlight_disti_Lukas is no longer in ' ...
+        'CanlabCore (canlab/CanlabCore#95); legacy searchlight skipped.']);
+    dosearchlight_svm = false;
+end
 
 
 % SET CUSTOM OPTIONS
@@ -204,7 +289,12 @@ plugin_get_options_for_analysis_script;
 %   only specify if you want to run multiple versions of your model with different options
 %   than the defaults you set in your model-specific version of a2_set_default_options.m
 
-% ml_method_svm: 'oofmridataobj'/'predict';
+% ml_method_svm = 'predictive_model'/'oofmridataobj'/'predict';
+% tune_C_svm = true/false;                      % predictive_model
+%    inner_k_svm = [number];                    % predictive_model
+% repeat_folds_svm = [number];                  % predictive_model
+% cv_seed_svm = [integer];                      % predictive_model
+% nperm_svm = [number];                         % predictive_model
 % holdout_set_method_svm = 'onesample'/'group';
 % holdout_set_type_svm = 'kfold'/'leave_one_subject_out';
 %    nfolds_svm = [number];
@@ -219,8 +309,8 @@ plugin_get_options_for_analysis_script;
 %    boot_n_ss_svm = [number];
 %    cons2ss_svm = [con_indices];
 %    k_ss_svm = [number]
-%    ẗhreshold_ss_svm = [0...1]
-% parallelstr = 'parallel'/'noparallel';
+%    threshold_ss_svm = [0...1]
+% parallelstr_svm = 'parallel'/'noparallel';
 % dosearchlight_svm = true/false;
 %    searchlight_radius_svm = z;
 %    cons2searchlight_svm = [con_indices];
@@ -247,6 +337,12 @@ end
 
 switch ml_method_svm
     
+    case 'predictive_model'
+        if isempty(which('predictive_model'))
+            error('CanlabCore''s @predictive_model not found on the Matlab path')
+        end
+        mvpa_reg_cov_require_resampling_fix('prep_3c predictive_model engine');
+        
     case 'predict'
         spath = which('use_spider.m');
         if isempty(spath)
@@ -260,7 +356,7 @@ switch ml_method_svm
         end
         
     otherwise
-        error('\ninvalid option "%s" defined in ml_method_svm variable, choose between "oofmridataobj" and "predict"\n',ml_method_svm);
+        error('\ninvalid option "%s" defined in ml_method_svm variable, choose between "predictive_model", "oofmridataobj" and "predict"\n',ml_method_svm);
         
 end
             
@@ -307,7 +403,7 @@ if dobootstrap_svm
    bootstrap_svm_stats = cell(1, kc); 
 end
 
-if strcmp(parallelstr,'parallel')
+if strcmp(parallelstr_svm,'parallel')
 
     LaBGAScore_smart_parallel_pool_setup
 
@@ -316,6 +412,90 @@ end
 for c = 1:kc
     
     analysisname = DAT.contrastnames{c};
+    
+    %%
+    % *PREDICTIVE_MODEL ENGINE (DEFAULT)*
+    
+    if strcmpi(ml_method_svm, 'predictive_model')
+        
+        fprintf('\n\n');
+        printhdr(['CONTRAST #', num2str(c), ': ', upper(analysisname)]);
+        fprintf('\n\n');
+        
+        if ~exist('svmmask', 'var'), svmmask = []; maskname_short_pm = ''; else, maskname_short_pm = maskname_short; end
+        [cat_obj, info] = svm_contrasts_get_data(DAT, DATA_OBJ, c, 'mask', svmmask, ...
+            'maskname', maskname_short_pm, 'scaling', myscaling_svm);
+        if ~info.ok
+            fprintf('\nSkipping: %s\n\n', info.why);
+            continue
+        end
+        scaling_string = info.scaling_string;
+        if ~isempty(svmmask), cat_obj.mask_descrip = maskname_svm; end
+        
+        printhdr('Cross-validated linear SVM (@predictive_model linear_svm)');
+        out = svm_contrasts_predictive_model(cat_obj, 'strata', info.strata, ...
+            'tune', tune_C_svm, 'outer_k', nfolds_svm, 'inner_k', inner_k_svm, ...
+            'repeats', repeat_folds_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm, ...
+            'parallel', strcmp(parallelstr_svm, 'parallel'));
+        out.contrast = c; out.contrastname = analysisname; out.strata_name = info.strata_name;
+        if ~isempty(svmmask), out.maskname = maskname_svm; end
+        
+        % C PATH: descriptive only, choosing C from it would be double dipping
+        figure;
+        semilogx(out.cpath.C_over_c0, out.cpath.fc, 'o-', 'LineWidth', 1.5); hold on
+        xline(1 / out.options.c0, '--', 'C = 1');
+        yline(50, ':');
+        xlabel('C (in units of c_0 = 1/median ||x||^2)'); ylabel('cross-validated forced choice (%)');
+        title(sprintf('%s: forced choice across C (repeat 1, descriptive)', analysisname), 'Interpreter', 'none');
+        figtitle = sprintf('%s_C_path_%s_%s', analysisname, mask_string, scaling_string);
+        set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+        drawnow, snapnow;
+            if save_figures_svm_unthresh, plugin_save_figure; end
+        clear figtitle
+        
+        % PERMUTATION NULL
+        if out.perm.n > 0
+            figure;
+            histogram(out.perm.null, 'FaceColor', [.6 .6 .6]); hold on
+            xline(out.perm.observed, 'r', 'LineWidth', 2);
+            xlabel('forced-choice accuracy (%)'); ylabel('permutations');
+            title(sprintf('%s: within-subject permutation null, p = %.4g', analysisname, out.perm.p), 'Interpreter', 'none');
+            figtitle = sprintf('%s_permutation_null_%s_%s', analysisname, mask_string, scaling_string);
+            set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+            drawnow, snapnow;
+                if save_figures_svm_unthresh, plugin_save_figure; end
+            clear figtitle
+        end
+        
+        % UNTHRESHOLDED WEIGHT MAP OF THE MODEL FITTED ON ALL IMAGES
+        fprintf('\nMONTAGE UNTHRESHOLDED SVM WEIGHTS (all images, C = %.3g), CONTRAST: %s, %s, SCALING: %s\n\n', ...
+            out.C_best, analysisname, mask_string, scaling_string);
+        r = region(out.pm_full.weights.weight_obj, 'noverbose');
+        o2 = montage(r, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
+        o2 = legend(o2);
+        o2 = title_montage(o2, 5, [analysisname ' unthresholded ' mask_string ' ' scaling_string]);
+        figtitle = sprintf('%s_unthresholded_montage_%s_%s', analysisname, mask_string, scaling_string);
+        set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+        drawnow, snapnow;
+            if save_figures_svm_unthresh, plugin_save_figure; end
+        clear o2 r figtitle
+        
+        if dobootstrap_svm || dostabilityselection_svm
+            fprintf('\nBootstrap / stability selection for the predictive_model engine run in c2_SVM_contrasts_masked, on the model saved here.\n\n');
+        end
+        if dosearchlight_svm
+            warning('prep_3c:searchlight', ['dosearchlight_svm is set, but the searchlight is being redesigned for the ' ...
+                'predictive_model engine (searchlight_disti_Lukas used ungrouped folds and C = eps); skipped.']);
+        end
+        
+        svm_stats_results{c} = out;
+        clear out cat_obj info
+        continue
+        
+    end % predictive_model engine
+    
+    %%
+    % *LEGACY ENGINES: 'predict' AND 'oofmridataobj'*
     
     mycontrast = DAT.contrasts(c, :);
     wh = find(mycontrast); % wh is which conditions have non-zero contrast weights
@@ -343,12 +523,7 @@ for c = 1:kc
             
             fprintf('\nMasking data with %s\n\n',maskname_short);
             
-            voxelsize_svmmask = diag(svmmask.volInfo.mat(1:3, 1:3))';
-            if ~isequal(voxelsize_svmmask,voxelsize_cat_obj)
-                svmmask = resample_space(svmmask,cat_obj);
-            end
-            
-            svmmask.dat(svmmask.dat < 1) = 0; % re-binarize mask, resample_space causes non-zero non-one values at inner cortical boundaries
+            svmmask = plugin_resample_mask_to_data(svmmask, cat_obj, maskname_short);   % v9.0: grid check, >= 0.5 (< 1 -> 0 eroded the mask)
             
             cat_obj = apply_mask(cat_obj, svmmask);
             cat_obj = trim_mask(cat_obj);
@@ -400,9 +575,9 @@ for c = 1:kc
             cat_obj = rescale(cat_obj, 'zscoreimages');
             
         case 'zscorevoxels'
-            fprintf('\nZ-scoring each condition image for each subject before SVM\n\n');
-            scaling_string = 'scaling_z_score_conditions';
-            cat_obj = rescale(cat_obj, 'zscoreimages');
+            fprintf('\nZ-scoring each voxel across images before SVM\n\n');
+            scaling_string = 'scaling_z_score_voxels';
+            cat_obj = rescale(cat_obj, 'zscorevoxels');   % v9.0: called 'zscoreimages' before
             
         otherwise
             error('incorrect scaling option %s specified in myscaling_svm option in a2_set_default_options.\nChoose between "raw", "subjectnorm", "imagenorm", "zscoreimages", or "zscorevoxels"\n\n', myscaling_svm);
@@ -759,7 +934,7 @@ for c = 1:kc
                     
                     [~, bs_stats] = predict(cat_obj, 'algorithm_name', 'cv_svm', 'nfolds', 1, ...
                         'bootsamples', boot_n_svm, 'C', bestC, ...
-                        'error_type', 'mcr', parallelstr, 'verbose', 0);
+                        'error_type', 'mcr', parallelstr_svm, 'verbose', 0);
                     
                     % TO DO: test alternative predict/newapi code
                     
@@ -775,7 +950,7 @@ for c = 1:kc
                 case 'oofmridataobj'
                     [~ , bs_stats] = predict(cat_obj, 'algorithm_name', 'cv_svm', 'nfolds', 1, ...
                         'bootsamples', boot_n_svm,  'C', bo_C, ...
-                        'error_type', 'mse', parallelstr, 'verbose', 0);
+                        'error_type', 'mse', parallelstr_svm, 'verbose', 0);
 
             end
 
@@ -889,19 +1064,19 @@ if dosavesvmstats
     else
         savefilenamedata = fullfile(resultsdir, ['svm_stats_results_contrasts_', scaling_string, '_', results_suffix,'.mat']);
     end
-    save(savefilenamedata, 'svm_stats_results', '-v7.3');
-    fprintf('\nSaved svm_stats_results_contrasts\n');
+    save(savefilenamedata, 'svm_stats_results', 'ml_method_svm', '-v7.3');
+    fprintf('\nSaved %s\n', savefilenamedata);
     
     % TO DO: test alternative predict/newapi code
 %     save(savefilenamedata, 'svm_stats_results', 'svm_pm_objects','-v7.3');
 %     fprintf('\nSaved svm_stats_results_contrasts\n');
     
-    if dosearchlight_svm
+    if dosearchlight_svm && ~strcmpi(ml_method_svm, 'predictive_model')
         save(savefilenamedata, 'searchlight_svm_stats','-append');
         fprintf('\nAdded searchlight results to saved svm_stats_results_contrasts\n');
     end
     
-    if dobootstrap_svm
+    if dobootstrap_svm && ~strcmpi(ml_method_svm, 'predictive_model')
         save(savefilenamedata, 'bootstrap_svm_stats','-append');
         fprintf('\nAdded bootstrapped results to saved svm_stats_results_contrasts\n');
     end

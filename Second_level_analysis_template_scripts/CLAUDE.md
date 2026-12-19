@@ -80,8 +80,8 @@ So:
 | `prep_3_calc_univariate_contrast_maps_and_save.m` | Calculates contrast images from prep_2 condition images, l2norm-rescales, QC, saves |
 | `prep_3a_run_second_level_regression_and_save.m` | Group-level regression per contrast/condition, voxel-wise (`regress()`) or parcel-wise (`robfit_parcelwise()`); optional Bayes Factor conversion and MVPA regression on covariates |
 | `c2a_second_level_regression.m` | Displays/thresholds results from `prep_3a_...` |
-| `prep_3c_run_SVMs_on_contrasts_masked.m` | Cross-validated SVM per contrast, masked; saves results |
-| `c2_SVM_contrasts_masked.m` | Displays/thresholds SVM results from `prep_3c_...` |
+| `prep_3c_run_SVMs_on_contrasts_masked.m` | Within-subject SVM per contrast, masked (`predictive_model` engine since v9.0); saves results |
+| `c2_SVM_contrasts_masked.m` | Reports SVM results from `prep_3c_...`; bootstrap and stability selection of the weights for the `predictive_model` engine |
 | `prep_3f_create_fmri_data_single_trial_object.m` | Builds an `fmri_data_st` single-trial object from single-trial con images (produced by `LaBGAScore_firstlevel_s2_fit_model.m`), attaching ratings/VIFs metadata |
 | `prep_3g_create_fmri_data_runwise_contrast_object.m` | Builds an `fmri_data_st` object of runwise contrasts from condition betas, attaching runwise phenotype metadata |
 | `c2f_run_MVPA_regression_single_trial.m` | MVPA regression (default PCR) on a continuous outcome, on the single-trial object from `prep_3f_...` |
@@ -132,9 +132,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), so 29 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18) and the five `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0), so 34 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-18, after e1 v1.3: `e1` -> `searchlight_correlation` replaced by `plugin_searchlight_correlation`; earlier the same day the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-19, after prep_3c/c2 v9.0 and the five `svm_contrasts_*` helpers; before that 2026-12-18, after e1 v1.3 and the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -148,7 +148,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 29 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the 34 `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -221,7 +221,7 @@ outcome - `pred_outcome_r`, `mse`, `rmse`, `meanabserr`, `cverr`, and nothing
 else. `prep_3a` supplied the missing pieces itself (`cv_seed_mvpa_reg_cov`,
 `cv_strata_mvpa_reg_cov`, `nperm_mvpa_reg_cov`, `numcomponents_mvpa_reg_cov`).
 That stopgap is now backed by a real migration for the `domvpa_reg_cov` path.
-**`prep_3c`'s SVM still calls `predict` and has NOT been migrated.**
+`prep_3c`/`c2` were migrated on 2026-12-18 (v9.0): see [The SVM path](#the-svm-path-prep_3cc2-v90-dec-2026).
 
 ### `mvpa_engine` - three engines, and why the choice matters
 
@@ -404,11 +404,9 @@ control it feeds is not valid under the dependence actually present.
 
 ### Still open
 
-`prep_3c`'s SVM remains on `fmri_data.predict`. `@predictive_model` would also
-remove two live hazards there: its `svr` runs on MATLAB's `fitrsvm` rather than
-the unmaintained Spider copy vendored in `CanlabCore/External/spider`, and its
-`pcr`/`lassopcr` take `{'numcomponents', k}` properly - see the `cv_pls` trap
-below.
+`prep_3c`/`c2` moved to `@predictive_model` in v9.0 (see [The SVM path](#the-svm-path-prep_3cc2-v90-dec-2026)).
+Their legacy engines still run on `fmri_data.predict` and the unmaintained Spider copy
+vendored in `CanlabCore/External/spider`, and are kept only to reproduce older results.
 
 ### The cv_pls trap (fixed, do not re-introduce)
 
@@ -436,10 +434,62 @@ algorithm recovers it - `cv_pcr` r = 0.13, `cv_pls` -0.12, `cv_svr` 0.16, none
 significant. A null from voxel-wise MVPA at these sample sizes therefore does not
 license "no diffuse association exists".
 
+## The SVM path (prep_3c/c2 v9.0, Dec 2026)
+
+Overhauled 2026-12-18/19 and validated on proj_eBPT_Yoni model_1 (study copies `s8e`
+and `s9d`). Usage, benchmark and reference numbers are in the README's "Within-subject
+SVM" section; this section is what not to break.
+
+**Why the old engines disagreed**: three engine defects, not the data.
+- `'pmobj'` (WIP, removed): `cv_splitter.repeated_kfold` ignores groups, so a subject's
+  two images fall in different folds (pair leakage), giving deflated, even below-chance,
+  accuracy.
+- `'predict'` with `'EstimateParams'` picks C = eps, the class-mean-difference
+  classifier: 9-10 points worse.
+- `searchlight_disti_Lukas` passes `'cv_assign'`, which `predict()` ignores (ungrouped
+  folds), and uses C = eps.
+
+**Files.** `svm_contrasts_get_data` (one contrast to paired `fmri_data`; mask via
+`plugin_resample_mask_to_data`, scaling after masking, strata),
+`svm_contrasts_predictive_model` (grouped stratified folds; nested C on the fitclinear
+Lambda path, C = 1/(Lambda*n); permutation of the whole procedure; full-data refit plus
+`weight_map_object`), `svm_contrasts_cross_classify` (`c2`'s two-choice ROC and
+cross-classification from the saved fold models), `svm_contrasts_benchmark` and
+`svm_contrasts_benchmark_C` (the benchmark; not called by the templates).
+
+**Traps found while validating; keep them fixed.**
+- **`options_needed` lists only options every study's `a2` has.** A missing one makes
+  `plugin_get_options_for_analysis_script` run the GENERIC fork `a2_set_default_options`,
+  which resets every option. v9.0 first listed its nine new options there. On eBPT,
+  `prep_3c` then silently ran with the generic `myscaling_svm = 'raw'` instead of the
+  study's `'zscoreimages'`, and `c2`, which kept the study value, looked for the wrong
+  results file and skipped every contrast while exiting OK. New options get guarded
+  `if ~exist` defaults after the plugin call, as in `prep_3a`.
+- **`c2` infers the engine from the results** (`.metrics` and `.pm_full`:
+  `predictive_model`; `.cvGS`: `oofmridataobj`; else `predict`), not from
+  `ml_method_svm`. When `prep_3c` and `c2` run in one MATLAB session, as the headless
+  runner does, `c2` reuses `svm_stats_results` from the workspace without loading the
+  file, and `s0` has reset `ml_method_svm` to the study's `a2` value by then.
+- **Do not call `weight_map_object` on the bootstrapped model.** CanlabCore's
+  `@predictive_model` appends `.history` as a column in `fit`/`bootstrap` but as a row
+  in `weight_map_object`; the 1x2 history `prep_3c` saves becomes 2x2 in `bootstrap`,
+  and the next `weight_map_object` errors ("ambiguous dimension"). `.history` is
+  SetAccess-protected. `c2` reuses the cached `weights.weight_obj` (bootstrap leaves
+  `weights.w` unchanged; checked identical) and attaches `weights.p`/`fdr_sig`. The
+  upstream fix, `history{end+1, 1}` in `weight_map_object.m`, is not yet proposed.
+- **Forced-choice p uses `binocdf(k - 1, n, .5, 'upper')`**, not `1 - binocdf(...)`,
+  which underflows to 0 at 91.8% of 195.
+
+**Still open.** A searchlight for the `predictive_model` engine: ridge on the
+paired-difference vectors with sign-flip permutations and TFCE, to be validated against
+a per-sphere SVM. Until then `dosearchlight_svm` is skipped with a warning for that
+engine. The legacy searchlight needs `searchlight_disti_Lukas`, which
+canlab/CanlabCore#95 removes; `prep_3c` skips it with a warning once it is gone. Its
+`voxel_size` `[2 2 2]` hardcode goes with it.
+
 ## Mask resampling: do not re-introduce `mask.dat(mask.dat < 1) = 0`
 
-Fixed 2026-12-18 (prep_3a v9.10, c2a v9.1, c2h v1.1, c2i v1.3; prep_3c/c2_SVM in their
-`test_svm_` copies, pending the SVM overhaul) by routing every mask through
+Fixed 2026-12-18 (prep_3a v9.10, c2a v9.1, c2h v1.1, c2i v1.3; prep_3c/c2_SVM v9.0) by routing every mask through
 `plugin_resample_mask_to_data`. Two defects, both measured:
 
 - **Erosion.** `resample_space` interpolates linearly, so a resampled binary mask holds
@@ -495,6 +545,10 @@ it survives the move to the team plan.
   `prep_3f`, `prep_3g`, `c2f`, `c2g`, `prep_4`) inline it; match that. A script's
   own `*NOTES*` section is for genuinely different content — caveats, known bugs,
   WIP status, non-obvious runtime behaviour.
+- **A script's `options_needed` lists only options every study's `a2` defines.**
+  Options added later get guarded defaults in the script
+  (`if ~exist('x','var') || isempty(x), x = ...; end`) and an entry in the fork's `a2`
+  template. See [The SVM path](#the-svm-path-prep_3cc2-v90-dec-2026) for what happens otherwise.
 - **`README.md` describes intended usage, not known defects.** Quirks, naming
   mismatches and bugs belong in a fix backlog, not baked into the reference doc as
   if they were permanent behaviour.
