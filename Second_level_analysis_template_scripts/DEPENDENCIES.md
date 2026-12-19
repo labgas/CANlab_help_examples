@@ -1,7 +1,7 @@
 # CANlab_help_examples (LaBGAS fork) — dependency overview
 
 > **Generated file — do not edit.** Regenerate with
-> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 34 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
+> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 35 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
 > Generated 2026-12-19 by MATLAB 2021a.
 
@@ -33,7 +33,7 @@ than guessed:
 |---|---|---|---:|---:|
 | `a2_set_default_options` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `a_set_up_paths_always_run_first` | Second_level_analysis_template_scripts | LaBGAScore | 2 | 0 |
-| `c2_SVM_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 13 | 1 |
+| `c2_SVM_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 14 | 3 |
 | `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 21 | 3 |
 | `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 20 |
 | `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 5 |
@@ -65,13 +65,14 @@ than guessed:
 | `svm_contrasts_cross_classify` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `svm_contrasts_get_data` | Second_level_analysis_template_scripts | CanlabCore | 4 | 1 |
 | `svm_contrasts_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 3 | 1 |
+| `svm_contrasts_searchlight` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 2 | 0 |
 
 ## Dependencies by repository
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 251 | 72 |
-| LaBGAScore | 34 | 14 |
+| CanlabCore | 253 | 73 |
+| LaBGAScore | 35 | 15 |
 | ooFmriDataObjML | 24 | 15 |
 | canlab_single_trials | 4 | 2 |
 | MediationToolbox | 3 | 2 |
@@ -112,6 +113,7 @@ No external dependencies.
 - `print_matrix`
 - `region` *(@region)*
 - `roc_plot`
+- `size` *(@inplace)* — `dotcall`
 - `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
 - `title_montage` *(@fmridisplay)*
 
@@ -651,4 +653,16 @@ No external dependencies.
 - `fit` *(@predictive_model)* — `ambiguous`
 - `predictive_model` *(@predictive_model)*
 - `weight_map_object` *(@predictive_model)*
+
+### `svm_contrasts_searchlight`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_contrasts_searchlight.m`
+
+**CanlabCore**
+
+- `statistic_image` *(@statistic_image)*
+
+**LaBGAScore**
+
+- `tfce_volume`
 

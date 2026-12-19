@@ -420,9 +420,10 @@ dostabilityselection_svm = false;                                               
    threshold_ss_svm = 0.6;                                                          % default 0.6                           "stable" if selected in >= x% of boots
 parallelstr_svm = 'parallel';                                                   % default 'parallel'; predictive_model: parallel permutations
                                                                                 % legacy engines:                  'parallel', use parallel processing for bootstrapping, which is faster, but sometimes fails due to memory issues
-dosearchlight_svm = false;                                                          % default false                     perform searchlight SVM analysis
-    searchlight_radius_svm = 3;                                                     % default 3                             radius for searchlight sphere, in voxels, passed into searchlight_disti()
+dosearchlight_svm = false;                                                          % default false                     perform searchlight analysis; predictive_model engine: svm_contrasts_searchlight (ridge on paired differences, leave one subject out, nperm_svm sign-flip permutations, TFCE and voxel-level FWE), < 1 min per contrast on 32 workers
+    searchlight_radius_svm = 3;                                                     % default 3                             radius for searchlight sphere, in voxels
     cons2searchlight_svm = [];                                                      % default empty                         run searchlight on all contrasts in DAT.contrasts; specify indices for contrasts to perform a searchlight analysis on if you only want to do this in a subset
+    searchlight_alpha_svm = 1;                                                      % default 1                             predictive_model engine: ridge penalty, lambda = alpha * mean squared norm of the paired differences in the sphere
 
 
 %% C2_SVM_CONTRASTS_MASKED

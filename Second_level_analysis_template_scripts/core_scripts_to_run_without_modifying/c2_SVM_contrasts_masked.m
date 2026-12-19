@@ -85,7 +85,10 @@
 %
 %      * cons2boot_svm          vector of indices for contrasts to bootstrap if you want to bootstrap a subset
 %
-% * dosearchlight_svm
+% * dosearchlight_svm         predictive_model engine (v9.1): forced choice
+%                             per sphere at TFCE and voxel-level FWE p < .05 (prep_3c's
+%                             svm_contrasts_searchlight); legacy engines: TFCE
+%                             maps of searchlight_disti_Lukas
 %       
 %      * cons2searchlight_svm   vector of indices for contrasts to perform a searchlight analysis on if you only want to do this in a subset
 %
@@ -97,7 +100,7 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2_SVM_contrasts_masked.m         v9.0
+% c2_SVM_contrasts_masked.m         v9.1
 %
 % last modified: 2026/12/19
 %
@@ -116,6 +119,11 @@
 %       map is the full-data weight map prep_3c cached, with the bootstrap p
 %       and FDR sig attached (a second weight_map_object call errors in
 %       CanlabCore 2026-12, see the comment there).
+%
+% v9.1  Searchlight of the predictive_model engine (prep_3c v9.1): forced
+%       choice per sphere at TFCE FWE p < .05 and at voxel-level (accuracy
+%       max-statistic) FWE p < .05, montages and region tables;
+%       regions saved to c2_svm_searchlight_regions_<prep_3c results file>.mat.
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -427,6 +435,9 @@ if dosearchlight_svm
     region_objs_sl_unc = cell(1,kc);
     region_tables_sl_fdr = cell(1,kc);
     region_tables_sl_unc = cell(1,kc);
+    region_objs_sl_fwe = cell(1,kc);     % predictive_model engine (v9.1)
+    region_tables_sl_fwe = cell(1,kc);
+    if ~exist('cons2searchlight_svm', 'var'), cons2searchlight_svm = []; end
     
 end
 
@@ -771,7 +782,83 @@ for c = 1:kc
     
     
     %%
-    % *THRESHOLDED SEARCHLIGHT MAPS IF AVAILABLE*       
+    % *SEARCHLIGHT, PREDICTIVE_MODEL ENGINE (v9.1): TFCE FWE*
+    
+    if dosearchlight_svm && strcmpi(ml_method_svm, 'predictive_model') && exist('searchlight_svm_stats', 'var') ...
+            && numel(searchlight_svm_stats) >= c && ~isempty(searchlight_svm_stats{c})
+        
+        sl = searchlight_svm_stats{c};
+        
+        fprintf('\n\n');
+        printhdr(['SEARCHLIGHT, CONTRAST #', num2str(c), ': ', upper(analysisname)]);
+        fprintf('\n\n');
+        
+        fprintf('Ridge on paired differences, leave one subject out: radius %d voxels (median %d per sphere), alpha %g, %d sign-flip permutations\n', ...
+            sl.options.radius, median(sl.size), sl.options.alpha, sl.options.nperm);
+        fprintf('Forced choice per sphere: median %.1f%%, max %.1f%%', median(sl.acc), max(sl.acc));
+        
+        if isfield(sl, 'tfce_p_fwe')
+            
+            fprintf('; permutation null mean %.1f%%\n', sl.null_mean_acc);
+            fprintf('Voxels at FWE p < .05: TFCE %d, accuracy max-statistic %d (null max accuracy, 95th percentile %.1f%%)\n', ...
+                sum(sl.tfce_p_fwe < .05), sum(sl.acc_p_fwe < .05), prctile(sl.null_max_acc, 95));
+            
+            % Two FWE maps of forced choice (%): TFCE (sensitive, but its clusters
+            % spread across the brain when the effect is widespread) and the voxel-
+            % level accuracy max-statistic (fewer voxels, localising).
+            slmaps = {'TFCE', sl.tfce_p_fwe, 'tfce'; 'voxel max-statistic', sl.acc_p_fwe, 'maxstat'};
+            
+            for m = 1:size(slmaps, 1)
+                
+                si = sl.acc_obj; si.p = slmaps{m, 2}; si.sig = slmaps{m, 2} < .05;
+                si = threshold(si, .05, 'unc', 'k', k_threshold_svm, 'noverbose');
+                [~, fd] = evalc('fmri_data(si)'); fd.dat(~si.sig) = 0;    % values = forced choice (%); evalc: bit-rate chatter
+                r = region(fd, 'noverbose');
+                
+                if isempty(r) || ~any(fd.dat)
+                    fprintf('\nNo voxels at %s FWE p < .05, k = %d\n', slmaps{m, 1}, k_threshold_svm);
+                    continue
+                end
+                
+                fprintf('\nMONTAGE SEARCHLIGHT FORCED CHOICE (%%) AT %s FWE p < .05, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
+                o2 = montage(r, 'colormap', 'maxcolor', [0.94 0.98 0.13], 'mincolor', [0.47 0.11 0.43], 'cmaprange', [50 max(sl.acc)]);
+                o2 = legend(o2);
+                o2 = title_montage(o2, 5, [analysisname ' searchlight forced choice, ' slmaps{m, 1} ' FWE .05 ' mask_string ' ' scaling_string]);
+                figtitle = sprintf('%s_%s_%s_FWE_searchlight_montage_%s_%s', analysisname, results_suffix, slmaps{m, 3}, mask_string, scaling_string);
+                set(gcf, 'Tag', figtitle); plugin_set_figure_size;
+                disableDefaultInteractivity(gca);
+                snapnow;
+                    if save_figures_svm, plugin_save_figure; end
+                clear o2 figtitle
+                drawnow nocallbacks;
+                
+                fprintf('\nTABLE SEARCHLIGHT FORCED CHOICE (%%) AT %s FWE p < .05, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
+                r(cat(1, r.numVox) < k_threshold_svm) = [];
+                if ~isempty(r)
+                    if exist('combined_atlas','var')
+                        [rpos, ~, r_table] = table(r, 'atlas_obj', combined_atlas);
+                    else
+                        [rpos, ~, r_table] = table(r);
+                    end
+                    % table()'s value column does not show the map's values here; add them
+                    r_table.max_forced_choice = arrayfun(@(x) max(x.val), rpos(:));
+                    disp(r_table(:, {'Region', 'Volume', 'max_forced_choice'}));
+                    region_objs_sl_fwe{c}.(slmaps{m, 3}) = rpos;
+                    region_tables_sl_fwe{c}.(slmaps{m, 3}) = r_table;
+                end
+                clear si fd r rpos r_table
+                
+            end
+            
+            
+        else
+            fprintf('\nNo permutations (nperm_svm = 0): maps only, no inference.\n');
+        end
+        clear sl
+        
+    end
+    
+    % *THRESHOLDED SEARCHLIGHT MAPS IF AVAILABLE (LEGACY ENGINES)*       
     
     % NEEDS FURTHER TESTING!!!
     
@@ -995,6 +1082,12 @@ if dosavesvmstats
             bsfile = fullfile(resultsdir, ['c2_svm_bootstrap_' bn '.mat']);
             save(bsfile, 'bootstrap_svm_stats', 'region_objs_bs_fdr', 'region_objs_bs_unc', 'region_tables_bs_fdr', 'region_tables_bs_unc', '-v7.3');
             fprintf('\nSaved bootstrap, stability and region results to %s\n', bsfile);
+        end
+        if dosearchlight_svm && exist('searchlight_svm_stats', 'var')
+            [~, bn] = fileparts(savefilenamedata);
+            slfile = fullfile(resultsdir, ['c2_svm_searchlight_regions_' bn '.mat']);
+            save(slfile, 'region_objs_sl_fwe', 'region_tables_sl_fwe', '-v7.3');
+            fprintf('\nSaved searchlight region results to %s\n', slfile);
         end
         
     else

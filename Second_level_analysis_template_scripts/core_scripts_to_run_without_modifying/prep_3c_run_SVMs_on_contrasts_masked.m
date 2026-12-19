@@ -109,8 +109,19 @@
 %
 % * *dosearchlight_svm*
 %
-%       * searchlight_radius_svm: radius for searchlight sphere, in voxels
+%       * searchlight_radius_svm: radius for searchlight sphere, in voxels, default 3
 %       * cons2searchlight_svm: vector of indices for contrasts to perform a searchlight analysis on if you only want to do this in a subset
+%       * searchlight_alpha_svm (pm): ridge penalty, lambda = alpha * mean
+%         squared norm of the paired differences in the sphere, default 1
+%
+%       predictive_model engine (v9.1): svm_contrasts_searchlight, ridge on
+%       the subjects' paired differences per sphere, leave one subject out,
+%       forced choice per sphere; nperm_svm sign-flip permutations give
+%       TFCE and max-statistic FWE p over the mask. Ridge, not the SVM,
+%       because permutation inference refits every sphere per permutation;
+%       on proj_eBPT_Yoni it agrees with a per-sphere SVM as closely as two
+%       CV schemes of the SVM agree with each other (see the function header).
+%       Maps and tables are in c2_SVM_contrasts_masked.
 %
 % * *ml_method_svm*
 %
@@ -169,7 +180,7 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3c_run_SVMs_on_contrasts_masked.m         v9.0
+% prep_3c_run_SVMs_on_contrasts_masked.m         v9.1
 %
 % last modified: 2026/12/19
 %
@@ -192,6 +203,11 @@
 %       generic a2 and reset ALL options (myscaling_svm included) to its values.
 %       The legacy searchlight is skipped with a warning once CanlabCore drops
 %       searchlight_disti_Lukas (canlab/CanlabCore#95).
+%
+% v9.1  Searchlight for the predictive_model engine (svm_contrasts_searchlight):
+%       ridge on paired differences, leave one subject out, sign-flip
+%       permutations, TFCE and max-statistic FWE. New option
+%       searchlight_alpha_svm; searchlight_radius_svm default 3.
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -272,10 +288,13 @@ if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm
 if ~exist('dosearchlight_svm', 'var') || isempty(dosearchlight_svm),                 dosearchlight_svm = false; end
 if ~exist('save_figures_svm_unthresh', 'var') || isempty(save_figures_svm_unthresh), save_figures_svm_unthresh = false; end
 if ~exist('parallelstr_svm', 'var') || isempty(parallelstr_svm),                     parallelstr_svm = 'parallel'; end
+if ~exist('searchlight_radius_svm', 'var') || isempty(searchlight_radius_svm),       searchlight_radius_svm = 3; end
+if ~exist('cons2searchlight_svm', 'var'),                                            cons2searchlight_svm = []; end
+if ~exist('searchlight_alpha_svm', 'var') || isempty(searchlight_alpha_svm),         searchlight_alpha_svm = 1; end
 
 % The legacy engines' searchlight calls CanlabCore's searchlight_disti_Lukas,
 % which canlab/CanlabCore#95 removes (ungrouped folds, C = eps). The
-% predictive_model engine skips the searchlight until its replacement is in.
+% predictive_model engine has its own (svm_contrasts_searchlight, v9.1).
 if dosearchlight_svm && ~strcmpi(ml_method_svm, 'predictive_model') && ~exist('searchlight_disti_Lukas', 'file')
     warning('prep_3c:searchlight', ['dosearchlight_svm is set, but searchlight_disti_Lukas is no longer in ' ...
         'CanlabCore (canlab/CanlabCore#95); legacy searchlight skipped.']);
@@ -314,6 +333,7 @@ end
 % dosearchlight_svm = true/false;
 %    searchlight_radius_svm = z;
 %    cons2searchlight_svm = [con_indices];
+%    searchlight_alpha_svm = [number];          % predictive_model
 
 
 %% LOAD NECESSARY VARIABLES IF NEEDED
@@ -483,9 +503,14 @@ for c = 1:kc
         if dobootstrap_svm || dostabilityselection_svm
             fprintf('\nBootstrap / stability selection for the predictive_model engine run in c2_SVM_contrasts_masked, on the model saved here.\n\n');
         end
-        if dosearchlight_svm
-            warning('prep_3c:searchlight', ['dosearchlight_svm is set, but the searchlight is being redesigned for the ' ...
-                'predictive_model engine (searchlight_disti_Lukas used ungrouped folds and C = eps); skipped.']);
+        if dosearchlight_svm && (isempty(cons2searchlight_svm) || ismember(c, cons2searchlight_svm))
+            fprintf('\n\n');
+            printhdr(['SEARCHLIGHT, CONTRAST #', num2str(c), ': ', upper(analysisname)]);
+            fprintf('\n\n');
+            searchlight_svm_stats{c} = svm_contrasts_searchlight(cat_obj, info, 'radius', searchlight_radius_svm, ...
+                'alpha', searchlight_alpha_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm);
+            searchlight_svm_stats{c}.maskname = maskname_svm;
+            fprintf('\nSearchlight maps, montages and region tables: c2_SVM_contrasts_masked.\n\n');
         end
         
         svm_stats_results{c} = out;
@@ -1071,7 +1096,7 @@ if dosavesvmstats
 %     save(savefilenamedata, 'svm_stats_results', 'svm_pm_objects','-v7.3');
 %     fprintf('\nSaved svm_stats_results_contrasts\n');
     
-    if dosearchlight_svm && ~strcmpi(ml_method_svm, 'predictive_model')
+    if dosearchlight_svm
         save(savefilenamedata, 'searchlight_svm_stats','-append');
         fprintf('\nAdded searchlight results to saved svm_stats_results_contrasts\n');
     end

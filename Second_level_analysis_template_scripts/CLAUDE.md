@@ -132,9 +132,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18) and the five `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0), so 34 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18) and the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1), so 35 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-19, after prep_3c/c2 v9.0 and the five `svm_contrasts_*` helpers; before that 2026-12-18, after e1 v1.3 and the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`; before that 2026-12-18, after e1 v1.3 and the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -148,7 +148,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 34 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the 35 `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -157,6 +157,7 @@ LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
 - Before regenerating, run LaBGAScore's `clean/checker_positive_controls/run_dep_map_control.m` (same path setup); it must print `DEP_MAP CONTROL OK`. It guards the variable detection fixed in dep_map v1.1 (2026-12-10), where a variable assigned after `;` or `,` was reported as a call.
 - Take the file list from the current `dependencies.yml` (`path:` fields), plus any script newly added to README.md's Script reference.
 - **Diff the new `.tsv` against the old one on (Caller, Callee, Repo)** before committing. A lost edge needs an explanation (a script change); the traps that remove edges silently are a second clone of a dependency (`osprey_2_9_0`) and path order (`canlab_single_trials` before CanlabCore drops `get_wh_image`). See "Dependency documentation" in LaBGAScore's `clean/README_provenance.md`.
+- Known false-positive edges: `svm_contrasts_get_data`/`prep_3c`/`c2h` -> `group` (Spider `@group`) and `c2_SVM_contrasts_masked` -> `size` (matlab_bgl `@inplace`, from 2026-12-19); a `size(...)`/`group` call is matched to a class method. Harmless; do not chase.
 - Expected noise: `NCandidates`/`Confidence` changes when CanlabCore gains a same-named method in another class (2026-12-10: `@fmri_surface_data`, `@image_vector/addblobs` gave 20 extra `ambiguous_within_repo` rows, no repository change).
 - Then refresh the website: `python3 scripts/refresh_dependencies.py` in `labgas.github.io`, validate, commit `_data/dependencies.yml`, push.
 
@@ -455,7 +456,10 @@ SVM" section; this section is what not to break.
 Lambda path, C = 1/(Lambda*n); permutation of the whole procedure; full-data refit plus
 `weight_map_object`), `svm_contrasts_cross_classify` (`c2`'s two-choice ROC and
 cross-classification from the saved fold models), `svm_contrasts_benchmark` and
-`svm_contrasts_benchmark_C` (the benchmark; not called by the templates).
+`svm_contrasts_benchmark_C` (the benchmark; not called by the templates),
+`svm_contrasts_searchlight` (v9.1: ridge on paired differences per sphere, closed-form
+leave one subject out, sign-flip permutations as one product `H * F` per sphere, TFCE
+and max-statistic FWE).
 
 **Traps found while validating; keep them fixed.**
 - **`options_needed` lists only options every study's `a2` has.** A missing one makes
@@ -480,10 +484,21 @@ cross-classification from the saved fold models), `svm_contrasts_benchmark` and
 - **Forced-choice p uses `binocdf(k - 1, n, .5, 'upper')`**, not `1 - binocdf(...)`,
   which underflows to 0 at 91.8% of 195.
 
-**Still open.** A searchlight for the `predictive_model` engine: ridge on the
-paired-difference vectors with sign-flip permutations and TFCE, to be validated against
-a per-sphere SVM. Until then `dosearchlight_svm` is skipped with a warning for that
-engine. The legacy searchlight needs `searchlight_disti_Lukas`, which
+**Searchlight (v9.1).** Ridge, not the SVM, on purpose: permutation inference refits
+every sphere per permutation, which only a closed form makes affordable. It was
+validated before it went in (README table): agreement with a per-sphere SVM within CV
+noise, and familywise error 4-7% on 100 sign-flipped null datasets. Keep it that way:
+- the held-out prediction formula `(f .* (H * f) - h) ./ (1 - h)` with
+  `H = I - lambda * inv(K + lambda I)` was checked against brute-force refits (max
+  difference 1e-15); a change to the model (intercept, centering, per-image rows instead
+  of paired differences) breaks it and the sign-flip null with it;
+- `c2` shows both the TFCE and the voxel-level FWE map: with a widespread effect
+  (eBPT model_1) TFCE merges into one cluster over most of the mask, so it alone does
+  not localise;
+- `table()` on regions from these maps prints a meaningless constant in its value
+  column; `c2` adds `max_forced_choice`.
+
+**Still open.** The legacy searchlight needs `searchlight_disti_Lukas`, which
 canlab/CanlabCore#95 removes; `prep_3c` skips it with a warning once it is gone. Its
 `voxel_size` `[2 2 2]` hardcode goes with it.
 
