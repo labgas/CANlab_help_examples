@@ -309,7 +309,11 @@ masks - not a matrix, so it cannot be collapsed by multiplication.
 **Bootstrap p can collapse.** On a strongly regularised model the weights are
 near-identical across resamples, the empirical p floors at `2/(nboot+1)` for
 every voxel, and the FDR mask becomes meaningless. c2a counts voxels at the floor
-and says so. Stability selection is the recommended inference there. NOTE this
+and says so. Stability selection is the recommended inference there, and since
+v9.2 the only case in which it runs by default (`dostabilityselection_mvpa_reg_cov =
+'auto'`, see the SVM section). `nstab_mvpa_reg_cov` is read by c2a as a column cap
+only (empty or <= 0 = all): the a2 template sets it to 0 for `prep_3a`, and passed
+through as a count it made `mvpa_reg_cov_stability_from_boot` error. NOTE this
 claim is taken from the `@predictive_model` class docs, not measured here, and
 identical resamples are also what the seeding defect below produced.
 
@@ -480,9 +484,25 @@ and max-statistic FWE).
   and the next `weight_map_object` errors ("ambiguous dimension"). `.history` is
   SetAccess-protected. `c2` reuses the cached `weights.weight_obj` (bootstrap leaves
   `weights.w` unchanged; checked identical) and attaches `weights.p`/`fdr_sig`. The
-  upstream fix, `history{end+1, 1}` in `weight_map_object.m`, is not yet proposed.
+  upstream fix, `history{end+1, 1}` in `weight_map_object.m`, is canlab/CanlabCore#96.
 - **Forced-choice p uses `binocdf(k - 1, n, .5, 'upper')`**, not `1 - binocdf(...)`,
   which underflows to 0 at 91.8% of 195.
+
+**Stability selection is conditional (v9.2).** `dostabilityselection_svm` (and
+`dostabilityselection_mvpa_reg_cov` in `c2a`) is `'auto'` by default: run only when the
+bootstrap collapses, i.e. more than 50% of voxels sit at the p floor `2/(nboot+1)`,
+the same test that prints the collapse warning; `true`/`false` force it. Why: on
+eBPT model_1 (5000 boots) 1.4-3.4% of voxels were at the floor, the FDR map held
+4108/1232/1547 voxels and stability selection at the defaults (pi 0.9, E(V) 1, k 223)
+46/0/13, all inside the FDR set. The defaults are an FWE-type budget on a dense L2
+map, so they are kept, documented (README, c2/c2a headers), and used where FDR cannot
+work. Keep these right:
+- a char `'auto'` is TRUE in an `if` and errors in `||`; it is mapped to
+  'auto'/'always'/'never' once (`local_stab_mode_c2`, inline in c2a), never tested as
+  a logical. `prep_3c`'s legacy-engine stability selection runs only for an explicit
+  `true`;
+- the decision and its reason are printed, and stored on `bootstrap_svm_stats{c}`
+  (`.collapsed`, `.stab_mode`, `.stab_decision`; c2a: `mvpa_bs_stats{j}`).
 
 **Searchlight (v9.1).** Ridge, not the SVM, on purpose: permutation inference refits
 every sphere per permutation, which only a closed form makes affordable. It was

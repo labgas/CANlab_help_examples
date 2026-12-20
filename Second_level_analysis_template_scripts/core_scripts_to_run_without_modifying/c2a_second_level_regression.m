@@ -111,10 +111,20 @@
 %                                       EXCLUSIVE: selects which bootstrap runs,
 %                                       never both. 'predictive_model' adds
 %                                       stability selection alongside it.
-%       * nstab_mvpa_reg_cov            stability-selection resamples; defaults to
-%                                       boot_n_mvpa_reg_cov, which lets the engine
-%                                       DERIVE stability from the bootstrap weights
-%                                       already computed instead of refitting
+%       * dostabilityselection_mvpa_reg_cov
+%                                       'auto' (default): stability selection only
+%                                       when the bootstrap collapses (> 50% of
+%                                       voxels at the p floor 2/(nboot+1)), the
+%                                       case the FDR map cannot handle; true:
+%                                       always; false: never. The bootstrap FDR
+%                                       map is the primary inference; with the
+%                                       defaults below stability selection is a
+%                                       familywise-type criterion (E(V) <= 1),
+%                                       far stricter than FDR q < .05
+%       * nstab_mvpa_reg_cov            bootstrap columns stability selection
+%                                       uses; empty or <= 0 = all boot_n_mvpa_reg_cov,
+%                                       derived from the bootstrap weights already
+%                                       computed, no refits
 %       * stab_threshold_mvpa_reg_cov   'stable' if selected in >= this fraction
 %                                       of resamples; default 0.9. MUST exceed 0.5
 %       * stab_EV_mvpa_reg_cov          target expected number of FALSE selections;
@@ -218,9 +228,17 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v9.1
+% c2a_second_level_regression.m         v9.2
 %
-% last modified: 2026/12/18
+% last modified: 2026/12/20
+%
+% v9.2  Stability selection is conditional: dostabilityselection_mvpa_reg_cov =
+%       'auto' (new default) runs it only when the bootstrap COLLAPSES (> 50% of
+%       voxels at the p floor 2/(nboot+1)); true/false force it on/off. The
+%       decision is printed. nstab_mvpa_reg_cov now only sets how many bootstrap
+%       columns to use (empty or <= 0 = all of them): the a2 template sets it to
+%       0 for prep_3a, which made mvpa_reg_cov_stability_from_boot error on the
+%       saved-object path. Same logic as c2_SVM_contrasts_masked v9.2.
 %
 % v9.1  The mask is brought into the t-map's space by plugin_resample_mask_to_data,
 %       re-binarized at >= 0.5 instead of < 1 -> 0, which eroded it by a voxel
@@ -422,6 +440,7 @@ if ~exist('categorical_covs','var'), categorical_covs = {}; end
 % dobootstrap_mvpa_reg_cov = true/false;
     % mvpa bootstrapping options
 %     boot_n_mvpa_reg_cov = x;                                      
+%     dostabilityselection_mvpa_reg_cov = 'auto'/true/false;
 %     parallelstr_mvpa_reg_cov = 'parallel'/'noparallel'; 
 %     cons2boot_mvpa_reg_cov = [y1,y2,...];
     % mvpa thresholding options
@@ -2016,8 +2035,29 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                     % every voxel and the FDR threshold becomes meaningless.
                     % Stability selection is the recommended inference there.
                     % Both are run so the collapse is visible rather than assumed.
-                    if ~exist('nstab_mvpa_reg_cov','var') || isempty(nstab_mvpa_reg_cov)
-                        nstab_mvpa_reg_cov = boot_n_mvpa_reg_cov;   % reuse the boots; see stab_reuse_boot
+                    % ON/OFF: 'auto' (default) runs stability selection only if the
+                    % bootstrap collapses, decided after the bootstrap below. A char
+                    % 'auto' is truthy in an if, so it is mapped, never tested.
+                    if ~exist('dostabilityselection_mvpa_reg_cov','var') || isempty(dostabilityselection_mvpa_reg_cov)
+                        dostabilityselection_mvpa_reg_cov = 'auto';
+                    end
+                    if ischar(dostabilityselection_mvpa_reg_cov) || isstring(dostabilityselection_mvpa_reg_cov)
+                        if ~strcmpi(dostabilityselection_mvpa_reg_cov, 'auto')
+                            error('dostabilityselection_mvpa_reg_cov must be ''auto'', true or false, not ''%s''.', ...
+                                  char(dostabilityselection_mvpa_reg_cov));
+                        end
+                        stab_mode_mvpa = 'auto';
+                    elseif isscalar(dostabilityselection_mvpa_reg_cov) && logical(dostabilityselection_mvpa_reg_cov)
+                        stab_mode_mvpa = 'always';
+                    else
+                        stab_mode_mvpa = 'never';
+                    end
+                    % HOW MANY bootstrap columns to use: empty or <= 0 = all. The a2
+                    % template sets nstab_mvpa_reg_cov = 0 for prep_3a; read as a
+                    % count here it made mvpa_reg_cov_stability_from_boot error.
+                    nstab_c2a = boot_n_mvpa_reg_cov;
+                    if exist('nstab_mvpa_reg_cov','var') && ~isempty(nstab_mvpa_reg_cov) && nstab_mvpa_reg_cov > 0
+                        nstab_c2a = min(nstab_mvpa_reg_cov, boot_n_mvpa_reg_cov);
                     end
                     % THRESHOLD AND top-k ARE COUPLED - DO NOT PICK EITHER ALONE.
                     % Meinshausen & Buhlmann (2010) Thm 1 bounds the expected number
@@ -2148,12 +2188,6 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                         pm_bs = bootstrap(pm_saved, X_pm, Y_pm, ...
                                           'nboot', boot_n_mvpa_reg_cov);
                         clear pm_saved
-                        % returns a STRUCT: pm's diagnostics property is protected,
-                        % so an external function cannot attach to it
-                        stab_bs = mvpa_reg_cov_stability_from_boot(pm_bs, X_pm, Y_pm, ...
-                                    mvpa_fmri_dats{j}, 'nstab', nstab_mvpa_reg_cov, ...
-                                    'k', stab_k_mvpa_reg_cov, ...
-                                    'threshold', stab_threshold_mvpa_reg_cov);
 
                     elseif isequal(lower(mvpa_engine),'tuned_nested')
 
@@ -2178,15 +2212,13 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                                  '- prep_3a used the legacy engine, so the model is REBUILT from the ' ...
                                  'same algorithm (%s) and the same folds before bootstrapping.\n'], ...
                                  c, j, alg_pm);
-                        [pm_bs, stab_bs] = mvpa_reg_cov_predictive_model(mvpa_fmri_dats{j}, fl_pm, ...
+                        pm_bs = mvpa_reg_cov_predictive_model(mvpa_fmri_dats{j}, fl_pm, ...
                                     'algorithm',      alg_pm, ...
                                     'modeloptions',   mo_pm, ...
                                     'seed',           boot_seed_mvpa_reg_cov, ...
                                     'nperm',          0, ...
                                     'nboot',          boot_n_mvpa_reg_cov, ...
-                                    'nstab',          nstab_mvpa_reg_cov, ...
-                                    'stab_k',         stab_k_mvpa_reg_cov, ...
-                                    'stab_threshold', stab_threshold_mvpa_reg_cov);
+                                    'nstab',          0);   % stability below, after the collapse check
 
                     end
 
@@ -2196,22 +2228,54 @@ for c = 1:size(results, 2) % number of contrasts or conditions
                     if isfield(pm_bs.weights,'p') && ~isempty(pm_bs.weights.p)
                         wobj.p = pm_bs.weights.p(:);
                     end
-                    mvpa_bs_stats{j} = struct('weight_obj', wobj, 'pm', pm_bs, 'stability', stab_bs);
 
                     % REPORT THE COLLAPSE IF IT HAPPENED. The floor is the tell.
+                    boot_collapsed = false; n_at_floor = NaN;
                     if isfield(pm_bs.weights,'p') && ~isempty(pm_bs.weights.p)
                         pfloor = 2 / (boot_n_mvpa_reg_cov + 1);
                         n_at_floor = sum(pm_bs.weights.p(:) <= pfloor * (1 + 1e-12));
                         fprintf('\nbootstrap p: %d of %d voxel(s) at the floor 2/(nboot+1) = %.5f (%.1f%%)\n', ...
                                 n_at_floor, numel(pm_bs.weights.p), pfloor, ...
                                 100*n_at_floor/numel(pm_bs.weights.p));
-                        if n_at_floor > 0.5 * numel(pm_bs.weights.p)
+                        boot_collapsed = n_at_floor > 0.5 * numel(pm_bs.weights.p);
+                        if boot_collapsed
                             fprintf(['  MOST VOXELS ARE AT THE FLOOR, so the bootstrap z/p and the FDR\n' ...
                                      '  mask below are NOT interpretable - the regularised fit gives\n' ...
                                      '  near-identical weights on every resample. READ THE STABILITY\n' ...
                                      '  SELECTION MAP INSTEAD.\n']);
                         end
                     end
+
+                    % STABILITY SELECTION: 'auto' runs it only when the bootstrap collapsed
+                    switch stab_mode_mvpa
+                        case 'always', run_stab = true;  why_stab = 'dostabilityselection_mvpa_reg_cov = true';
+                        case 'never',  run_stab = false; why_stab = 'dostabilityselection_mvpa_reg_cov = false';
+                        otherwise
+                            run_stab = boot_collapsed;
+                            if isnan(n_at_floor)
+                                why_stab = '''auto'': no bootstrap p to test for collapse';
+                            elseif run_stab
+                                why_stab = sprintf('''auto'': bootstrap collapsed, %.1f%% of voxels at the p floor (> 50%%)', ...
+                                                   100*n_at_floor/numel(pm_bs.weights.p));
+                            else
+                                why_stab = sprintf('''auto'': bootstrap did not collapse, %.1f%% of voxels at the p floor (<= 50%%); read the FDR map', ...
+                                                   100*n_at_floor/numel(pm_bs.weights.p));
+                            end
+                    end
+                    if run_stab, fprintf('stability selection: RUN (%s)\n', why_stab);
+                    else,        fprintf('stability selection: SKIPPED (%s)\n', why_stab); end
+                    stab_bs = [];
+                    if run_stab
+                        % returns a STRUCT: pm's diagnostics property is protected,
+                        % so an external function cannot attach to it
+                        stab_bs = mvpa_reg_cov_stability_from_boot(pm_bs, X_pm, Y_pm, ...
+                                    mvpa_fmri_dats{j}, 'nstab', nstab_c2a, ...
+                                    'k', stab_k_mvpa_reg_cov, ...
+                                    'threshold', stab_threshold_mvpa_reg_cov);
+                    end
+                    mvpa_bs_stats{j} = struct('weight_obj', wobj, 'pm', pm_bs, 'stability', stab_bs, ...
+                                              'collapsed', boot_collapsed, 'n_at_p_floor', n_at_floor, ...
+                                              'stab_mode', stab_mode_mvpa, 'stab_decision', why_stab);
                     if ~isempty(stab_bs)
                         ssj = stab_bs;
                         fprintf('stability selection: %d of %d voxel(s) stable at freq >= %.2f (top-k = %d, %d valid boots)\n', ...

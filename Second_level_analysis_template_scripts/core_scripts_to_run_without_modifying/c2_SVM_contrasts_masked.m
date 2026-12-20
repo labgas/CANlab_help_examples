@@ -49,8 +49,12 @@
 %
 % * boot_seed_svm                 seed for the bootstrap, default cv_seed_svm
 %
-% * dostabilityselection_svm      stability selection from the bootstrap weights 
-%                                 (predictive_model engine), no extra fits
+% * dostabilityselection_svm      stability selection from the bootstrap weights
+%                                 (predictive_model engine), no extra fits:
+%                                 'auto' (default) runs it only when the bootstrap
+%                                 COLLAPSES, i.e. > 50% of voxels sit at the p floor
+%                                 2/(boot_n_svm+1); true always; false never.
+%                                 See READING THE BOOTSTRAP AND STABILITY MAPS below.
 %
 %       * stab_threshold_svm      selection frequency for "stable", default 0.9 (> 0.5)
 %       * stab_EV_svm             target expected number of false selections, default 1
@@ -58,6 +62,29 @@
 %                                 to derive it from stab_threshold_svm and
 %                                 stab_EV_svm (Meinshausen & Buhlmann 2010):
 %                                 k = sqrt((2*pi - 1) * p * E(V))
+%
+% *READING THE BOOTSTRAP AND STABILITY MAPS*
+%
+% The bootstrap FDR map (q < .05) is the primary weight-map inference. Stability
+% selection answers a stricter question: is the voxel among the top-k |weights|
+% in >= stab_threshold_svm of the resamples? With the defaults (pi = 0.9,
+% E(V) = 1) the Meinshausen & Buhlmann bound allows at most ONE false voxel in
+% expectation, a familywise-type criterion, against FDR's 5% of the selected
+% voxels; and a dense L2-SVM spreads weight over thousands of voxels, so a
+% top-k cut of a few hundred (k = 223 at p = 62664) is harsh. Expect far fewer
+% stable than FDR voxels. Measured on proj_eBPT_Yoni model_1 (5000 boots,
+% contrasts 4-6): 46/0/13 stable voxels against 4108/1232/1547 at FDR q < .05,
+% every stable voxel inside the FDR set; 1.4-3.4% of voxels at the p floor.
+% Raising the budget gives more (E(V) = 10: 112/9/21; E(V) = 50: 214/36/50).
+% CANlab's tutorial setting (k = 2000, pi = 0.6) implies E(V) <= 319 here,
+% CanlabCore's class default (k = 10% of p, pi = 0.6) E(V) <= 3133.
+% Stability selection EARNS ITS PLACE when the bootstrap collapses (CanlabCore
+% docs: strongly regularised linear SVMs give near-identical weights on every
+% resample, so nearly every voxel sits at the p floor and the FDR map cannot
+% rank them; their |w| ranks still can). Hence the 'auto' default. Caveat for a
+% methods section: the bound assumes subsampling at n/2, these resamples are
+% drawn with replacement (Shah & Samworth 2013), so read E(V) as an order of
+% magnitude.
 %
 % * atlasname_svm: atlas object used for labeling regions
 %
@@ -100,9 +127,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2_SVM_contrasts_masked.m         v9.1
+% c2_SVM_contrasts_masked.m         v9.2
 %
-% last modified: 2026/12/19
+% last modified: 2026/12/20
 %
 % v9.0  Reads prep_3c v9.0's default engine, ml_method_svm = 'predictive_model':
 %       forced-choice accuracy with CI and permutation p per contrast; two-choice
@@ -124,6 +151,12 @@
 %       choice per sphere at TFCE FWE p < .05 and at voxel-level (accuracy
 %       max-statistic) FWE p < .05, montages and region tables;
 %       regions saved to c2_svm_searchlight_regions_<prep_3c results file>.mat.
+%
+% v9.2  dostabilityselection_svm = 'auto' (new default): stability selection
+%       runs only when the bootstrap collapses (> 50% of voxels at the p
+%       floor); true/false force it on/off. The decision is printed. Defaults
+%       pi = 0.9, E(V) = 1 kept and documented (READING THE BOOTSTRAP AND
+%       STABILITY MAPS).
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -177,7 +210,7 @@ results_suffix = '';        % suffix added to .mat file with saved results
 %       cons2boot_svm = [contrast_indices];
 % dosearchlight_svm: true/false
 %       cons2searchlight_svm: [contrast_indices]
-% dostabilityselection_svm = true/false;   % predictive_model engine
+% dostabilityselection_svm = 'auto'/true/false;   % predictive_model engine
 %       stab_threshold_svm = 0.9;
 %       stab_EV_svm = 1;
 %       stab_k_svm = [];
@@ -374,7 +407,8 @@ if strcmpi(ml_method_svm, 'predictive_model')
     else
         svmmask = []; maskname_short = '';
     end
-    if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm), dostabilityselection_svm = false; end
+    if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm), dostabilityselection_svm = 'auto'; end
+    stab_mode_svm = local_stab_mode_c2(dostabilityselection_svm);   % 'auto', 'always' or 'never'
 end
 
 switch ml_method_svm
@@ -535,13 +569,28 @@ for c = 1:kc
             n_at_floor = sum(wobj.p <= pfloor * (1 + 1e-12));
             fprintf('\nbootstrap (%d resamples, seed %d): %d of %d voxels at the p floor 2/(nboot+1) = %.5f (%.1f%%)\n', ...
                 boot_n_svm, boot_seed_svm, n_at_floor, numel(wobj.p), pfloor, 100 * n_at_floor / numel(wobj.p));
-            if n_at_floor > 0.5 * numel(wobj.p)
+            boot_collapsed = n_at_floor > 0.5 * numel(wobj.p);
+            if boot_collapsed
                 fprintf(['  MOST VOXELS ARE AT THE FLOOR: the weights barely vary across resamples, so the\n' ...
                          '  FDR map below is not interpretable. Read the stability selection map instead.\n']);
             end
             
+            % STABILITY SELECTION: 'auto' runs it only when the bootstrap collapsed
+            switch stab_mode_svm
+                case 'always', run_stab = true;  why_stab = 'dostabilityselection_svm = true';
+                case 'never',  run_stab = false; why_stab = 'dostabilityselection_svm = false';
+                otherwise
+                    run_stab = boot_collapsed;
+                    if run_stab
+                        why_stab = sprintf('''auto'': bootstrap collapsed, %.1f%% of voxels at the p floor (> 50%%)', 100 * n_at_floor / numel(wobj.p));
+                    else
+                        why_stab = sprintf('''auto'': bootstrap did not collapse, %.1f%% of voxels at the p floor (<= 50%%); read the FDR map', 100 * n_at_floor / numel(wobj.p));
+                    end
+            end
+            fprintf('stability selection: %s (%s)\n', local_ifelse_c2(run_stab, 'RUN', 'SKIPPED'), why_stab);
+            
             ss_c = [];
-            if dostabilityselection_svm
+            if run_stab
                 if ~exist('stab_threshold_svm', 'var') || isempty(stab_threshold_svm), stab_threshold_svm = 0.9; end
                 if stab_threshold_svm <= 0.5, error('stab_threshold_svm must exceed 0.5 (got %.2f).', stab_threshold_svm); end
                 if ~exist('stab_EV_svm', 'var') || isempty(stab_EV_svm), stab_EV_svm = 1; end
@@ -559,7 +608,8 @@ for c = 1:kc
             end
             
             bootstrap_svm_stats{c} = struct('weight_obj', wobj, 'pm', pm_bs, 'stability', ss_c, ...
-                'nboot', boot_n_svm, 'seed', boot_seed_svm, 'n_at_p_floor', n_at_floor);
+                'nboot', boot_n_svm, 'seed', boot_seed_svm, 'n_at_p_floor', n_at_floor, ...
+                'collapsed', boot_collapsed, 'stab_mode', stab_mode_svm, 'stab_decision', why_stab);
             clear pm_bs X_bs cat_obj_bs info_bs wobj
             fprintf('Bootstrap done in %.1f min\n', toc(t0_boot) / 60);
         end
@@ -1236,4 +1286,17 @@ print_matrix(svm_cohens_d_train_transfer, trainnames, xtick_text(1:ntrain));
 
 function v = local_ifelse_c2(c, a, b)
 if c, v = a; else, v = b; end
+end
+
+function m = local_stab_mode_c2(x)
+% dostabilityselection_svm -> 'auto', 'always' or 'never'. A char 'auto' is
+% truthy in an if, so it is never tested as a logical.
+if ischar(x) || isstring(x)
+    if strcmpi(x, 'auto'), m = 'auto'; return; end
+    error('dostabilityselection_svm must be ''auto'', true or false, not ''%s''.', char(x));
+end
+if ~(isscalar(x) && (islogical(x) || isnumeric(x)))
+    error('dostabilityselection_svm must be ''auto'', true or false.');
+end
+m = local_ifelse_c2(logical(x), 'always', 'never');
 end

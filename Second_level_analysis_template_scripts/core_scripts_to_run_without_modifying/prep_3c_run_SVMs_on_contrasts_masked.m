@@ -75,7 +75,9 @@
 %       * *boot_n_svm*                        number of bootstrap samples, reduce number for quick results
 %       * *cons2boot_svm*                     vector of indices for contrasts to bootstrap if you want to bootstrap a subset
 %
-% * *dostabilityselection_svm*              may take a lot of time, hence only use true for final analysis
+% * *dostabilityselection_svm*              'auto' (default)/true/false. predictive_model engine: runs in c2,
+%                                           from the bootstrap weights; 'auto' only when the bootstrap collapses.
+%                                           Legacy engines: here, only for true; may take a lot of time
 %
 %       * *boot_n_ss_svm*                   number of bootstrap samples, reduce number for quick results
 %       * *k_ss_svm*                        top-k voxels by |w| per bootstrap
@@ -180,9 +182,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3c_run_SVMs_on_contrasts_masked.m         v9.1
+% prep_3c_run_SVMs_on_contrasts_masked.m         v9.2
 %
-% last modified: 2026/12/19
+% last modified: 2026/12/20
 %
 % v9.0  New default engine ml_method_svm = 'predictive_model'
 %       (svm_contrasts_predictive_model.m), after a benchmark of all three
@@ -208,6 +210,10 @@
 %       ridge on paired differences, leave one subject out, sign-flip
 %       permutations, TFCE and max-statistic FWE. New option
 %       searchlight_alpha_svm; searchlight_radius_svm default 3.
+%
+% v9.2  dostabilityselection_svm accepts 'auto' (new default; c2 v9.2 runs
+%       stability selection only when the bootstrap collapses). The legacy
+%       engines run their stability selection only for an explicit true.
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -284,7 +290,7 @@ if ~exist('inner_k_svm', 'var') || isempty(inner_k_svm),                        
 if ~exist('repeat_folds_svm', 'var') || isempty(repeat_folds_svm),                   repeat_folds_svm = 1; end
 if ~exist('cv_seed_svm', 'var') || isempty(cv_seed_svm),                             cv_seed_svm = 20261218; end
 if ~exist('nperm_svm', 'var') || isempty(nperm_svm),                                 nperm_svm = 1000; end
-if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm),   dostabilityselection_svm = false; end
+if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm),   dostabilityselection_svm = 'auto'; end
 if ~exist('dosearchlight_svm', 'var') || isempty(dosearchlight_svm),                 dosearchlight_svm = false; end
 if ~exist('save_figures_svm_unthresh', 'var') || isempty(save_figures_svm_unthresh), save_figures_svm_unthresh = false; end
 if ~exist('parallelstr_svm', 'var') || isempty(parallelstr_svm),                     parallelstr_svm = 'parallel'; end
@@ -324,7 +330,7 @@ end
 % dobootstrap_svm = true/false;
 %    boot_n_svm = [number];
 %    cons2boot_svm = [con_indices];
-% dostabilityselection_svm = true/false
+% dostabilityselection_svm = 'auto'/true/false
 %    boot_n_ss_svm = [number];
 %    cons2ss_svm = [con_indices];
 %    k_ss_svm = [number]
@@ -500,7 +506,7 @@ for c = 1:kc
             if save_figures_svm_unthresh, plugin_save_figure; end
         clear o2 r figtitle
         
-        if dobootstrap_svm || dostabilityselection_svm
+        if dobootstrap_svm
             fprintf('\nBootstrap / stability selection for the predictive_model engine run in c2_SVM_contrasts_masked, on the model saved here.\n\n');
         end
         if dosearchlight_svm && (isempty(cons2searchlight_svm) || ismember(c, cons2searchlight_svm))
@@ -992,7 +998,7 @@ for c = 1:kc
     %%
     % *STABILITY SELECTION IF REQUESTED*
     
-    if dostabilityselection_svm
+    if isequal(dostabilityselection_svm, true)   % legacy engines: explicit true only ('auto' is c2's, predictive_model)
         
         if isempty(cons2ss_svm) || ismember(c,cons2ss_svm)
         

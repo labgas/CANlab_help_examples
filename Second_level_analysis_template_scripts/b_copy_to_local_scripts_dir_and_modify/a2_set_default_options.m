@@ -217,7 +217,7 @@ domvpa_reg_cov = false;                                                 % run MV
                                                                             % map, 0 = skip. Answers "is this voxel's weight reliably
                                                                             % non-zero?". DIFFERENT from dobootstrap_mvpa_reg_cov further
                                                                             % down, which is the legacy display-time bootstrap.
-    nstab_mvpa_reg_cov = 0;                                                 % predictive_model only. Resamples for STABILITY SELECTION,
+    nstab_mvpa_reg_cov = 0;                                                 % predictive_model only. prep_3a: resamples for STABILITY SELECTION (c2a: bootstrap columns used, 0 = all; on/off there is dostabilityselection_mvpa_reg_cov),
                                                                             % 0 = skip. Answers "is this voxel reliably among the top-k
                                                                             % |weights|?" - an ALTERNATIVE to the bootstrap z/p, not a
                                                                             % duplicate of it.
@@ -327,6 +327,7 @@ dobootstrap_mvpa_reg_cov = false;                                % default false
     % mvpa bootstrapping options
     boot_n_mvpa_reg_cov = 5000;                                      % default 5000                 number of bootstrap samples, reduce number for quick results, increase to 10k for publication
     boot_seed_mvpa_reg_cov = 20261215;                               % default 20261215             'tuned_nested'/'predictive_model' engines: seed of the c2a bootstrap and stability resamples, set on the saved object (overrides its random_state); [] = keep the object's own (unseeded = different on every run). Needs CanlabCore b531ca83+, checked in c2a
+    dostabilityselection_mvpa_reg_cov = 'auto';                      % default 'auto'               'tuned_nested'/'predictive_model' engines: stability selection from the c2a bootstrap weights only when the bootstrap COLLAPSES (> 50% of voxels at the p floor 2/(nboot+1)); true = always, false = never
     parallelstr_mvpa_reg_cov = 'noparallel';                         % default 'noparallel'         'parallel', use parallel processing for bootstrapping, which is faster, but sometimes fails due to memory issues
     cons2boot_mvpa_reg_cov = [];                                     % default empty                bootstrap all conditions/contrasts in DAT.contrasts/conditions; specify indices for contrasts or conditions to bootstrap if you want to bootstrap a subset
     % mvpa thresholding options
@@ -412,8 +413,9 @@ dobootstrap_svm = false;                                                        
                                                                                 % default false                         only use true for final analysis, since this takes a lot of time, especially if boot_n is set to the default 5k samples
     boot_n_svm = 5000;                                                              % default 5000                          number of bootstrap samples, reduce number for quick results
     cons2boot_svm = [];                                                             % default empty                         bootstrap all contrasts in DAT.contrasts; specify indices for contrasts to bootstrap if you want to bootstrap a subset
-dostabilityselection_svm = false;                                                % predictive_model: from the bootstrap weights in c2 (options stab_* below); legacy engines: options below
-                                                                                 % default false                        only use true for final analysis, since this may take a lot of time
+dostabilityselection_svm = 'auto';                                               % predictive_model: from the bootstrap weights in c2 (options stab_* below); legacy engines: options below
+                                                                                 % default 'auto'                       predictive_model: run only when the bootstrap COLLAPSES (> 50% of voxels at the p floor 2/(boot_n_svm+1)), where the FDR map cannot rank voxels; true = always, false = never
+                                                                                 %                                      legacy engines: only for true, and only for the final analysis, since this may take a lot of time
    boot_n_ss_svm = 500;                                                             % default 500                           should be enough for determining top weights % across bootstrap samples
    cons2ss_svm = [];                                                                % default empty                         stability selection on all contrasts in DAT.contrasts; specify contrast indices if you want to restrict to a subset
    k_ss_svm = 2000;                                                                 % default 2000                          top-k voxels by |w| per bootstrap
@@ -435,7 +437,7 @@ p_threshold_svm = .005;                                         % threshold for 
 k_threshold_svm = 50;                                           % extent threshold for both corrected and uncorrected display items
 boot_seed_svm = [];                                             % predictive_model: bootstrap seed, empty = cv_seed_svm
 stab_threshold_svm = 0.9;                                       % predictive_model: selection frequency for "stable" (> 0.5)
-stab_EV_svm = 1;                                                % predictive_model: target expected number of false selections E(V)
+stab_EV_svm = 1;                                                % predictive_model: target expected number of false selections E(V); 1 is a familywise-type budget, far stricter than FDR q < .05 on a dense SVM map (eBPT model_1: 46/0/13 stable vs 4108/1232/1547 FDR voxels), see the README
 stab_k_svm = [];                                                % predictive_model: top-k voxels by |w| per resample; empty derives k from the two above
                                                                     % (Meinshausen & Buhlmann 2010: k = sqrt((2*pi - 1) * p * E(V)))
 atlasname_svm = {};                                             % atlas object used for labeling regions
