@@ -228,10 +228,17 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2a_second_level_regression.m         v9.2
+% c2a_second_level_regression.m         v9.4
 %
-% last modified: 2026/12/20
+% last modified: 2026/12/21
 %
+% v9.4  Parcelwise region tables no longer crash: the parcelwise t_obj and BF
+%       carry one dfe per voxel, which CanlabCore resample_space does not
+%       resample, so replace_empty in table_of_atlas_regions_covered died on a
+%       size mismatch (proj_eBPT_Yoni, 2026-12-21). dfe is cleared on load; c2a
+%       never reads it.
+% v9.3  doTFCE gets a guarded default (false, as in a2): it is read on every
+%       run, and a study a2 that predates it stopped a parcelwise run at once.
 % v9.2  Stability selection is conditional: dostabilityselection_mvpa_reg_cov =
 %       'auto' (new default) runs it only when the bootstrap COLLAPSES (> 50% of
 %       voxels at the p floor 2/(nboot+1)); true/false force it on/off. The
@@ -376,6 +383,9 @@ results_suffix = ''; % suffix of your choice added to .mat file with saved resul
 % first model that needs one.
 if ~exist('nuisance_covs','var'),    nuisance_covs = {};    end
 if ~exist('categorical_covs','var'), categorical_covs = {}; end
+% doTFCE predates some study copies of a2 (proj_eBPT_Yoni's, 2026-12-21); the
+% read is unconditional, so without this a parcelwise run dies at once.
+if ~exist('doTFCE','var') || isempty(doTFCE), doTFCE = false; end
 
 
 % Options to copy if specified in prep_3a script
@@ -889,6 +899,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
         else
 
             t = results{c}.t_obj;           % NOTE: this statistic_object is thresholded at FDR q < 0.05, resampled to the space of the fmri_data_object and masked by the atlas in the previous script!
+            t.dfe = [];                     % v9.4: per-voxel dfe is not resampled by resample_space, which breaks table_of_atlas_regions_covered; unused here
             k_threshold_glm = 0;            % we don't want an extent threshold for parcelwise as it could eliminate small parcels
 
         end
@@ -896,6 +907,7 @@ for c = 1:size(results, 2) % number of contrasts or conditions
         if has_bayes
 
             BF = bayesian_results{c}.BF;    % NOTE: unthresholded in both cases, masked in case of parcelwise only
+            for j = 1:numel(BF), BF(j).dfe = []; end   % v9.4: see t.dfe above
 
             if ~dorobfit_parcelwise
 

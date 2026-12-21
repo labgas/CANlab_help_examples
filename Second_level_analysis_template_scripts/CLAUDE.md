@@ -401,6 +401,15 @@ tables: they list every cluster under "Positive Effects". Take it from the t-map
 `tfce_info.t_real`, new results). prep_3a v9.8 / c2a v9.0 sign the display maps; c2a v9.0
 signs older results itself from the GLM t-map and prints that it did.
 
+**Empty thresholded objects (2026-12-21).** `thresholded_fmri_data_from_statistic_image`
+returns `[]` when no voxel survives. Any display code that feeds its output to
+`apply_mask`/`montage` must check `isempty` first (c2a does; prep_3a's TFCE montage did not
+until v9.11 and killed a 50-min proj_eBPT_Yoni run before the save). `doTFCE` is read
+unconditionally by prep_3a and c2a and is guarded since v9.11 / v9.3: older study a2 files lack it.
+Parcelwise `t_obj`/`BF` carry one `dfe` per voxel, which CanlabCore `resample_space` does not
+resample; `table_of_atlas_regions_covered` (resample_space + replace_empty) then dies on a size
+mismatch. c2a v9.4 clears `dfe` on load (it never reads it).
+
 Do not "upgrade" the spatial path to Storey. The binding constraint at voxel
 scale is DEPENDENCE, not m: BH controls FDR under positive regression dependency,
 which is the standard justification for smooth neuroimaging data, whereas

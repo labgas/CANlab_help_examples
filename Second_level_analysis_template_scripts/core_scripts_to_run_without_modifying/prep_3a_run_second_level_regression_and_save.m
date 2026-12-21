@@ -509,10 +509,16 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3a_run_second_level_regression_and_save.m         v9.10
+% prep_3a_run_second_level_regression_and_save.m         v9.11
 %
-% last modified: 2026/12/18
+% last modified: 2026/12/21
 %
+% v9.11 A contrast with no voxel surviving TFCE p < .05 uncorrected no longer
+%       crashes the run: the empty thresholded object went into apply_mask and
+%       montage, and the error came before the results were saved. The montage
+%       is skipped with a message; tfce_dat_thr_unc_05 is stored empty.
+%       doTFCE gets a guarded default (false, as in a2), for a study a2 that
+%       predates it.
 % v9.10 Masks are brought into the data space by plugin_resample_mask_to_data:
 %       resampled whenever compare_space says the GRIDS differ (before: only when
 %       the voxel size differed, which missed a mask on a grid offset by half a
@@ -660,6 +666,9 @@ if ~exist('categorical_covs','var'), categorical_covs = {}; end
 % MASK THE MVPA FEATURES, default true. See the block that builds
 % mvpa_data_objects for why this is not the same question as masking the GLM.
 if ~exist('domask_mvpa_reg_cov','var'), domask_mvpa_reg_cov = true; end
+% doTFCE predates some study copies of a2 (proj_eBPT_Yoni's, 2026-12-21); the
+% read is unconditional, so without this a parcelwise run dies at once.
+if ~exist('doTFCE','var') || isempty(doTFCE), doTFCE = false; end
 
 
 % NOTES 
@@ -2779,11 +2788,24 @@ for c = 1:kc
             
             tfce_regression_stats(r_tfce).tfce_stat_img_thr_unc_05 = tfce_stat_img_thr_unc_05;
             tfce_regression_stats(r_tfce).tfce_dat_thr_unc_05 = tfce_dat_thr_unc_05;
-            
+
+            % v9.11: thresholded_fmri_data_from_statistic_image returns [] when no
+            % voxel survives (an empty object after the k threshold), and
+            % apply_mask/montage then error - which killed the run before the
+            % results were saved (proj_eBPT_Yoni, 2026-12-18). Skip the montage.
+            if isempty(tfce_dat_thr_unc_05)
+                fprintf('\nNO VOXELS SURVIVE TFCE p < 0.05 UNCORRECTED, EFFECT: %s, REGRESSOR: %s - no montage\n\n', regression_stats.analysis_name, tfce_reg_label);
+                continue
+            end
+
                 if exist('maskname_short','var')
                     tfce_dat_thr_unc_05 = apply_mask(tfce_dat_thr_unc_05, glmmask);
+                    if isempty(tfce_dat_thr_unc_05)   % image_vector/isempty: no data or all zero
+                        fprintf('\nNO VOXELS SURVIVE TFCE p < 0.05 UNCORRECTED WITHIN %s, EFFECT: %s, REGRESSOR: %s - no montage\n\n', maskname_short, regression_stats.analysis_name, tfce_reg_label);
+                        continue
+                    end
                 end
-                
+
                 switch design_matrix_type
                     
                     case 'onesample'
