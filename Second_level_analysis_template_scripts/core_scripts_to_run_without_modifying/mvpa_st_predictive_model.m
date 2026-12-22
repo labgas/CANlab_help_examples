@@ -82,7 +82,10 @@ function out = mvpa_st_predictive_model(dat, subj, varargin)
 %     .chosen, .best     hyperparameter per outer fold; median-index choice
 %     .stats             r, r2, rmse (overall); r_within (back-transformed mean
 %                        Fisher z of per-subject r), r_within_subj, t / p of
-%                        the z across subjects; r_between (subject means)
+%                        the z across subjects; n_within / n_within_excluded
+%                        (subjects with < 3 trials or a constant outcome or
+%                        prediction have no r and are left out);
+%                        r_between (subject means)
 %     .perm.<scheme>     .null [nperm x 3: r, mean z within, r_between],
 %                        .p for the scheme's own metric, .p_all [1 x 3]
 %     .w, .intercept     voxel weights of the all-data model; prediction for
@@ -127,6 +130,12 @@ function out = mvpa_st_predictive_model(dat, subj, varargin)
 %
 % ..
 %     2026-12-22  v1.0 (draft)  Lukas Van Oudenhove, with Claude
+%     2026-12-22  v1.1  within-subject r: subjects without an r (constant
+%                       outcome or prediction, < 3 trials) were clipped to
+%                       r = 1 (z = 14.2) instead of left out, because min/max
+%                       skip NaN; now left out and listed. Inflated z_within
+%                       and shifted the within / two_level permutation nulls
+%                       when such subjects exist (eBPT: 2 of 195 subjects)
 %     Copyright (C) 2026 Lukas Van Oudenhove. GPLv3.
 % ..
 
@@ -274,6 +283,11 @@ if o.verbose
     fprintf('  overall:  r = %+.3f, R2 = %+.3f, RMSE = %.3f\n', s.r, s.r2, s.rmse);
     fprintf('  within:   r = %+.3f (mean Fisher z %.3f over %d subjects; t(%d) = %.2f, p = %.2g)\n', ...
         s.r_within, s.z_within, s.n_within, s.n_within - 1, s.t_within, s.p_within);
+    if s.n_within_excluded > 0
+        noR = usubj(isnan(s.r_within_subj));
+        fprintf('            %d subject(s) without a within-subject r (< 3 trials, or constant outcome or prediction) left out: %s\n', ...
+            s.n_within_excluded, strjoin(cellstr(string(noR(:)')), ', '));
+    end
     fprintf('  between:  r = %+.3f (subject means, %d subjects)\n', s.r_between, nsubj);
     fprintf('  %s per outer fold: %s; all-data model uses %d\n', local_hpname(o.algorithm), mat2str(out.chosen'), out.best);
 end
@@ -445,10 +459,15 @@ for s = 1:ns
         rs(s) = corr(yfit(w), y(w));
     end
 end
-zs = atanh(max(min(rs, 1 - 1e-12), -1 + 1e-12));
-ok = ~isnan(zs);
+% a subject with < 3 trials or a constant outcome or prediction has no r
+% (NaN) and is left out. Clip only the defined r: min/max skip NaN, so
+% clipping first would turn NaN into r = 1 (z = 14.2)
+ok = ~isnan(rs);
+zs = nan(ns, 1);
+zs(ok) = atanh(max(min(rs(ok), 1 - 1e-12), -1 + 1e-12));
 m.r_within_subj = rs;
 m.n_within = sum(ok);
+m.n_within_excluded = ns - sum(ok);
 m.z_within = mean(zs(ok));
 m.r_within = tanh(m.z_within);
 [~, m.p_within, ~, st] = ttest(zs(ok));

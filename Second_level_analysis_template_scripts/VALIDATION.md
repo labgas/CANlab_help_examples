@@ -174,6 +174,18 @@ object, 348 trials × 100,059 voxels): weights and cross-validated predictions e
 covariates partialled in-fold; trial weights equal duplicated trials; tuned runs with
 permutations and bootstrap complete with and without covariates.
 
+**Fixed 2026-12-22 (engine v1.1): subjects without a within-subject r.** A subject whose
+outcome (or prediction) is constant has no within-subject correlation. v1.0 clipped r to
+±(1 − 1e-12) before the Fisher transform, and MATLAB's `min`/`max` skip `NaN`, so such a
+subject got r = 1 (z = 14.2) instead of being left out. On eBPT model_2 (195 subjects, two
+of them rating 0 on every trial) this raised the mean within-subject z from 0.065 (193
+subjects, recomputed from the same predictions) to 0.210, and shifted the `within` and
+`two_level` permutation nulls by the same amount (null mean +0.149). Overall r, between-subject
+r, weights and bootstrap were unaffected; so were the 24-subject numbers above and below,
+whose test object has no such subject. v1.1 leaves these subjects out, reports
+`n_within_excluded` and lists them; test T6 (`test_mvpa_st_predictive_model.m`) covers it.
+Nothing was published or saved with v1.0: the eBPT s5 pilot was the only run.
+
 **Which algorithms the engine accepts: only `'lassopcr'` and `'pcr'`, by decision**
 (2026-12-22). Benchmarked against `@predictive_model`'s regression algorithms on the same
 24-subject test object (348 trials, GM mask, 62,850 voxels; VAS rating): identical
