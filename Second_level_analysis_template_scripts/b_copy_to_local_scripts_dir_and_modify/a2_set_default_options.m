@@ -426,6 +426,7 @@ dosearchlight_svm = false;                                                      
     searchlight_radius_svm = 3;                                                     % default 3                             radius for searchlight sphere, in voxels
     cons2searchlight_svm = [];                                                      % default empty                         run searchlight on all contrasts in DAT.contrasts; specify indices for contrasts to perform a searchlight analysis on if you only want to do this in a subset
     searchlight_alpha_svm = 1;                                                      % default 1                             predictive_model engine: ridge penalty, lambda = alpha * mean squared norm of the paired differences in the sphere
+    searchlight_cv_svm = 'loso';                                                    % 'loso' (default) or 'kfold'          predictive_model engine: leave one subject out, or the whole-brain model's folds (repeat 1); exact either way, k-fold ~4x slower
 
 
 %% C2_SVM_CONTRASTS_MASKED

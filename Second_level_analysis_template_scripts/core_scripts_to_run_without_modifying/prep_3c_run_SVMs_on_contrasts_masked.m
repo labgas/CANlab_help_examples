@@ -115,6 +115,11 @@
 %       * cons2searchlight_svm: vector of indices for contrasts to perform a searchlight analysis on if you only want to do this in a subset
 %       * searchlight_alpha_svm (pm): ridge penalty, lambda = alpha * mean
 %         squared norm of the paired differences in the sphere, default 1
+%       * searchlight_cv_svm (pm): 'loso' (default) = leave one subject out;
+%         'kfold' = the whole-brain model's folds (repeat 1), as the
+%         between-person searchlight. Exact closed form either way; k-fold
+%         takes ~4x as long, leave one subject out has no fold-split
+%         randomness (v9.5)
 %
 %       predictive_model engine (v9.1): svm_contrasts_searchlight, ridge on
 %       the subjects' paired differences per sphere, leave one subject out,
@@ -265,6 +270,11 @@
 %       The all-image model (pm_full, bootstrapped by c2) is fitted with
 %       fitclinear run to the optimum (BetaTolerance 0, DeltaGradientTolerance
 %       1e-8), as the Gram core; the defaults stopped at ~8x the minimum.
+% v9.5  searchlight_cv_svm: 'kfold' runs the searchlight on the whole-brain
+%       model's folds (repeat 1) instead of leave one subject out (default,
+%       unchanged; faster, no fold-split randomness). Validated on
+%       proj_eBPT_Yoni: near-identical maps, calibrated FWE, ~4x the time;
+%       see VALIDATION.md.
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -348,6 +358,10 @@ if ~exist('parallelstr_svm', 'var') || isempty(parallelstr_svm),                
 if ~exist('searchlight_radius_svm', 'var') || isempty(searchlight_radius_svm),       searchlight_radius_svm = 3; end
 if ~exist('cons2searchlight_svm', 'var'),                                            cons2searchlight_svm = []; end
 if ~exist('searchlight_alpha_svm', 'var') || isempty(searchlight_alpha_svm),         searchlight_alpha_svm = 1; end
+if ~exist('searchlight_cv_svm', 'var') || isempty(searchlight_cv_svm),               searchlight_cv_svm = 'loso'; end
+if ~any(strcmpi(searchlight_cv_svm, {'loso', 'kfold'}))
+    error('searchlight_cv_svm must be ''loso'' or ''kfold'', not ''%s''.', searchlight_cv_svm);
+end
 % UPDATE MODE (v9.3), deliberately not in a2: see refit_from_saved_svm above
 if ~exist('refit_from_saved_svm', 'var') || isempty(refit_from_saved_svm),           refit_from_saved_svm = false; end
 if refit_from_saved_svm && ~strcmpi(ml_method_svm, 'predictive_model')
@@ -396,6 +410,7 @@ end
 %    searchlight_radius_svm = z;
 %    cons2searchlight_svm = [con_indices];
 %    searchlight_alpha_svm = [number];          % predictive_model
+%    searchlight_cv_svm = 'loso'/'kfold';            % predictive_model, v9.5
 % refit_from_saved_svm = true;                  % predictive_model, UPDATE MODE ONLY (see header): one run, never a2
 
 
@@ -595,8 +610,14 @@ for c = 1:kc
             fprintf('\n\n');
             printhdr(['SEARCHLIGHT, CONTRAST #', num2str(c), ': ', upper(analysisname)]);
             fprintf('\n\n');
+            sl_folds = [];
+            if strcmpi(searchlight_cv_svm, 'kfold')
+                if ~isfield(out, 'folds'), error('searchlight_cv_svm = ''kfold'' needs the whole-brain folds (out.folds); rerun without update mode.'); end
+                sl_folds = out.folds(:, 1);
+            end
             searchlight_svm_stats{c} = svm_contrasts_searchlight(cat_obj, info, 'radius', searchlight_radius_svm, ...
-                'alpha', searchlight_alpha_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm);
+                'alpha', searchlight_alpha_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm, 'folds', sl_folds);
+            clear sl_folds
             searchlight_svm_stats{c}.maskname = maskname_svm;
             fprintf('\nSearchlight maps, montages and region tables: c2_SVM_contrasts_masked.\n\n');
         end

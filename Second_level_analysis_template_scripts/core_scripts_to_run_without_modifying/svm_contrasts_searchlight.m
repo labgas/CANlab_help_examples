@@ -1,6 +1,7 @@
 function sl = svm_contrasts_searchlight(cat_obj, info, varargin)
 % svm_contrasts_searchlight  Searchlight for a within-subject (paired) contrast:
-% ridge on the paired differences, leave-one-subject-out, sign-flip permutations.
+% ridge on the paired differences, leave-one-subject-out (default) or K-fold
+% on given folds, sign-flip permutations.
 %
 % The searchlight of prep_3c's default engine (ml_method_svm =
 % 'predictive_model'), since v9.1. Per sphere it fits ridge regression of
@@ -36,6 +37,12 @@ function sl = svm_contrasts_searchlight(cat_obj, info, varargin)
 %   **'nperm':**    sign-flip permutations, default 1000 (5000 for
 %                   publication); 0 = maps only
 %   **'seed':**     default 20261219
+%   **'folds':**    [] (default) = leave one subject out. Otherwise fold
+%                   labels, per image (as info.subj, e.g. column 1 of
+%                   svm_contrasts_predictive_model's out.folds, so the whole
+%                   brain and the searchlight share folds) or per subject;
+%                   constant within subject. Exact closed form, about 4x the
+%                   time of leave one subject out (see K-FOLD below).
 %   **'tfce':**     default true: TFCE (H 2, E 0.5, 26-connectivity,
 %                   one-sided positive) of the t map of the held-out predictions
 %   **'nworkers':** parfor workers, default 0 = the current pool's size, or
@@ -55,6 +62,7 @@ function sl = svm_contrasts_searchlight(cat_obj, info, varargin)
 %                tfce_correction_svm(_between) = 'fdr' reports them)
 %     .acc, .t, .tfce, .acc_p_unc, .acc_p_fwe, .t_p_fwe, .tfce_p_fwe (vectors)
 %     .size (voxels per sphere), .null_max_acc/_t/_tfce, .null_mean_acc,
+%     .cv ('leave one subject out' or 'K-fold'), .folds (per subject),
 %     .options, .n, .time_s
 %
 % SIGN-FLIP NULL. Under H0 each d_i is symmetric about 0, so flipping its
@@ -63,6 +71,18 @@ function sl = svm_contrasts_searchlight(cat_obj, info, varargin)
 % A d_i flip is the same as swapping subject i's labels, the permutation
 % prep_3c uses for the whole brain. FWE: per-permutation maximum over the
 % search volume (Phipson & Smyth p).
+%
+% K-FOLD (v9.5). Held-out residuals of a linear smoother for test fold T are
+% e_(-T) = (I - H_TT)^-1 e_T, e = y - H y (exact; T = {i} gives the leave-
+% one-out formula). With flips, H_f = F H F and y = 1, so per fold
+% pred_T = 1 - F_T (I - H_TT)^-1 (F_T - (H F)_T): one small inverse per fold
+% and sphere on top of the H * F product both schemes need, applied to all
+% permutation columns, which makes it about 4x slower (proj_eBPT_Yoni model_1,
+% 195 subjects, 5000 permutations: 9-11 vs 2.3-2.5 min per contrast). lambda
+% is set from all subjects' images, label-free, as for leave one subject out.
+% Leave one subject out has no fold-split randomness and is faster, hence the
+% default; 'folds' gives the whole-brain model's split. The maps agree closely
+% and both are calibrated (VALIDATION.md, fork).
 %
 % See also: svm_contrasts_predictive_model, svm_contrasts_get_data,
 % tfce_volume (LaBGAScore), prep_3c_run_SVMs_on_contrasts_masked
@@ -75,6 +95,7 @@ p.addParameter('seed', 20261219);
 p.addParameter('tfce', true);
 p.addParameter('nworkers', 0);
 p.addParameter('verbose', true);
+p.addParameter('folds', []);
 p.parse(varargin{:});
 o = p.Results;
 t0 = tic;
@@ -93,6 +114,28 @@ if ~all(ok_subj)
 end
 v = size(D, 2);
 
+% FOLDS, per subject: 0 = leave one subject out
+if isempty(o.folds)
+    sfold = (1:n)';
+    cvname = 'leave one subject out';
+else
+    fl = o.folds(:);
+    if numel(fl) == numel(subj)
+        sfold = accumarray(subj, fl, [n 1], @(x) x(1));
+        if any(accumarray(subj, fl, [n 1], @(x) numel(unique(x))) > 1)
+            error('svm_contrasts_searchlight: folds must be constant within subject.');
+        end
+    elseif numel(fl) == n
+        sfold = fl;
+    else
+        error('svm_contrasts_searchlight: folds needs %d (images) or %d (subjects) entries, not %d.', numel(subj), n, numel(fl));
+    end
+    [~, ~, sfold] = unique(sfold);
+    cvname = sprintf('%d-fold', max(sfold));
+end
+kfold = max(sfold) < n;
+fidx = arrayfun(@(k) find(sfold == k), 1:max(sfold), 'UniformOutput', false);
+
 xyz = double(cat_obj.volInfo.xyzlist(~cat_obj.removed_voxels, :));
 assert(size(xyz, 1) == v, 'svm_contrasts_searchlight: voxel list and data differ in size');
 A = local_sphere_adjacency(xyz, o.radius);       % member x centre
@@ -108,8 +151,8 @@ if nw > 0 && isempty(pool)
     cl = parcluster('local'); cl.NumWorkers = max(cl.NumWorkers, nw); parpool(cl, nw);
 end
 if o.verbose
-    fprintf('Searchlight (ridge on paired differences, leave one subject out): %d subjects, %d spheres, radius %d voxels, alpha %g, %d sign-flip permutations\n', ...
-        n, v, o.radius, o.alpha, o.nperm);
+    fprintf('Searchlight (ridge on paired differences, %s): %d subjects, %d spheres, radius %d voxels, alpha %g, %d sign-flip permutations\n', ...
+        cvname, n, v, o.radius, o.alpha, o.nperm);
 end
 
 nchunk = max(1, min(v, 4 * max(nw, 1)));
@@ -130,8 +173,17 @@ parfor (k = 1:nchunk, nw)
         K = Ds * Ds';
         lam = alpha * mean(diag(K));
         H = eye(n) - lam * inv(K + lam * eye(n)); %#ok<MINV>
-        h = diag(H);
-        pred = (F .* (H * F) - h) ./ (1 - h);      % held-out predictions, n x (P+1)
+        if kfold
+            HF = H * F;
+            pred = zeros(size(F));
+            for q = 1:numel(fidx)
+                T = fidx{q};
+                pred(T, :) = 1 - F(T, :) .* ((eye(numel(T)) - H(T, T)) \ (F(T, :) - HF(T, :)));
+            end
+        else
+            h = diag(H);
+            pred = (F .* (H * F) - h) ./ (1 - h);  % held-out predictions, n x (P+1)
+        end
         acc(j, :) = 100 * mean(pred > 0, 1);
         tt(j, :) = mean(pred, 1) ./ (std(pred, 0, 1) / sqrt(n));
     end
@@ -142,7 +194,7 @@ ACC = cat(1, ACC{:}); TT = cat(1, TT{:});
 sl = struct();
 sl.acc = double(ACC(:, 1)); sl.t = double(TT(:, 1));
 sl.size = full(sum(A, 1))';
-sl.n = n; sl.options = o;
+sl.n = n; sl.options = o; sl.cv = cvname; sl.folds = sfold;
 wh = cat_obj.volInfo.wh_inmask(~cat_obj.removed_voxels);
 dim = cat_obj.volInfo.dim;
 

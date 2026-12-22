@@ -1,0 +1,244 @@
+# Validation, benchmarks and reference runs
+
+What the defaults in [`README.md`](README.md) rest on: engine comparisons, defects found,
+null calibrations and reference runs, per analysis, under the same headings as the
+README's [multivariate chapter](README.md#multivariate-models-shared-principles). For
+what not to break when editing, see [`CLAUDE.md`](CLAUDE.md).
+
+Every number here is a **dated measurement** on one dataset, mostly proj_eBPT_Yoni
+model_1 (n = 195: 145 CLBP, 50 HC; GM mask, 62,664 voxels at 2.68 × 2.68 × 2.7 mm).
+Re-derive a number before relying on it for a different design.
+
+## Contents
+
+- [MVPA on a covariate](#mvpa-on-a-covariate)
+- [Within-person SVM](#within-person-svm)
+- [Between-person SVM](#between-person-svm)
+- [Single-trial regression](#single-trial-regression)
+- [Bootstrap and stability selection](#bootstrap-and-stability-selection)
+- [TFCE](#tfce)
+
+## MVPA on a covariate
+
+**The inner-CV design dominates the result.** `'legacy'` and `'predictive_model'` tune by a
+round-robin over row index (`fit_lassopcr`: `cv_assignment = mod(0:n-1,5)'+1`), blind to
+grouping and strata; `'tuned_nested'` rebuilds the inner folds from each training set
+under the outer folds' constraints. On one real dataset with identical data, folds and
+mask: **r = +0.0158 for both round-robin engines vs +0.1812 for `tuned_nested`**, which
+became the default on 2026-10-05.
+
+**Algorithms** (`mvpa_reg_cov_benchmark_algorithms`; untuned, so lower bounds):
+
+| algorithm | r |
+|---|---|
+| lassopcr, `estimateparam` | 0.079 |
+| linear_svr | 0.046 |
+| ridge (registry) | 0.046 |
+| pcr | 0.020 |
+
+linear_svr and the registry's `ridge` are identical because the registry's `ridge` and
+`lasso` set only the penalty: `fitrlinear`'s default learner is the SVR loss, so they
+are L2- and L1-penalised SVR, not ridge or lasso regression. Pass `{'Learner',
+'leastsquares'}` for the latter.
+
+**Non-linear regressors give no weight map.** On 40 × 200 synthetic data `tree_regressor`,
+`rf_regressor` and `nnet_regressor` return a `[0 0]` weight vector; `gp` returns `[1 1]`
+(`RegressionGP`'s `Beta` is the explicit-basis coefficient), a wrong map rather than a
+missing one. Hence refused.
+
+**The `cv_pcr` + `lasso_num` trap.** `fit_pcr` and `fit_lassopcr` read options by name and
+ignore the rest, so `cv_pcr` with the default `lasso_num` grid fitted the identical model
+at all twelve grid points (weights identical to 0.000e+00) and reported `lasso_num = 1`
+as chosen. Now refused before fitting. Only the first grid field is tuned.
+
+**Seeding.** Before CanlabCore `b531ca83` (2026-12-01), `@predictive_model`'s `fit()`
+re-seeded the global stream with `random_state` and the resamplers drew from it, so with
+a seed every resample after the first was identical: collapsed bootstrap SEs, one-valued
+permutation nulls, 0/1 stability frequencies. None of our reported runs was seeded; the
+`predictive_model` engine with a seed on an older CanlabCore is invalid.
+
+**Reference.** proj_discoverie model_2k, tuned `immune_PC1` pattern (`s6c1t` → `s7c`):
+r = +0.181, p = .0445.
+
+## Within-person SVM
+
+**Why the pre-v9 engines disagreed** (`svm_contrasts_benchmark.m`,
+`svm_contrasts_benchmark_C.m`; results in the two `svm_contrasts_benchmark*_results.csv`;
+eBPT model_1, three stimulation-level contrasts, 3 fold seeds, identical folds):
+
+| finding | numbers |
+|---|---|
+| all non-degenerate SVMs agree (fitclinear, fitcsvm C = 1, legacy `predict` C = 1) | forced choice about 91.5 / 72 / 81.5% |
+| legacy `'EstimateParams'` picks C = eps, the class-mean-difference classifier | 9-10 points worse |
+| the former `'pmobj'` engine's `cv_splitter.repeated_kfold` ignores subjects | pair leakage; engine dropped |
+| nested vs fixed C, whole-brain mask (images separable) | no difference |
+| nested vs fixed C, 500-2000 voxel ROIs | nested +2 points on average, up to +6, at ~11× the cost |
+| raw vs `zscoreimages` | no consistent difference |
+| subject centering | forced choice unchanged; single-interval accuracy/AUC become transductive; not offered |
+
+Hence `tune_C_svm = 'auto'`: tune where the training images are not separable, where it
+helps, and skip it where it cannot.
+
+**Engine core** (v9.4, `svm_linear_path_gram`, shared with the between-person engine). Every
+fit is computed in the span of its training images from one Gram matrix, which is exact
+for the L2 SVM; 15-44× faster than fitting the voxel space, scores and weights equal to
+direct fits within solver tolerance (`val_gram`). fitclinear's default tolerances stopped
+at ~8× the minimum objective (weights r = .998 with the optimum), so all fits, the
+all-image model included, run to `BetaTolerance` 0, `DeltaGradientTolerance` 1e-8,
+`IterationLimit` 1e6, with a fixed seed: two runs give identical scores and nulls.
+
+**C for the all-image model.** `mode()` of the per-fold choices returned the lowest C
+whenever the folds disagreed (eBPT between-person: log10 C/c0 = [1.5 2 3 2.5 −3] → −3, a
+far more regularised map than any fold used). Now the median.
+
+**Reference run** (2026-12-22, v9.4; raw, `'auto'`, 10 repeats, 5000 permutations):
+
+| contrast | forced choice | 95% CI | AUC | p | C tuned in |
+|---|---|---|---|---|---|
+| infl 4 > 2 | 92.3% | 87.6-95.6 | 0.866 | 0.0002 | 16 / 50 folds |
+| infl 4 > 3 | 70.8% | 63.8-77.0 | 0.680 | 0.0002 | 48 / 50 |
+| infl 3 > 2 | 84.6% | 78.8-89.4 | 0.753 | 0.0002 | 34 / 50 |
+
+Permutations ~31 min per contrast; `c2`'s 5000 bootstrap resamples ~11 min per contrast,
+1.4-3.3% of voxels at the p floor (no collapse). v9.0 (2026-12-18; nested C, one split,
+1000 permutations) gave 91.8 / 74.4 / 81.5%.
+
+**Searchlight.** Ridge, not the SVM, because permutation inference refits every sphere
+per permutation and only a closed form makes that affordable: 62,664 spheres × 5000
+permutations with TFCE in ~2.3 min per contrast on a parallel pool. Checks (2026-12-19):
+
+| check | result |
+|---|---|
+| ridge vs per-sphere linear SVM (C = 1, leave one subject out), 500 spheres × 3 contrasts | r = .73-.82, as close as the SVM's 5-fold and leave-one-out estimates agree with each other (.76-.88); ridge 0.6-1.5 points higher |
+| held-out formula vs brute-force refits | max difference 1e-15 |
+| alpha 0.1 / 1 / 10 | within a point; 1 kept |
+| familywise error, 100 sign-flipped null datasets (200 permutations each) | accuracy max-statistic 4%, t max-statistic 4%, TFCE 7% (nominal 5%, SE 2.2%) |
+| model_1, radius 3 (median 91 voxels), 5000 permutations: voxels at TFCE / voxel-level FWE .05 | infl 4 > 2: 51,186 / 9,428; 4 > 3: 18,591 / 970; 3 > 2: 24,357 / 977 (max forced choice 96, 82, 83%) |
+| same, TFCE FDR q < .05 (secondary) | 57,300 / 32,268 / 38,878 |
+
+**K-fold searchlight option** (`searchlight_cv_svm = 'kfold'`, v9.5; 2026-12-22,
+proj_eBPT_Yoni model_1, 195 subjects, GM mask 62,664 voxels, radius 3, alpha 1). Leave
+one subject out stays the default: the maps barely differ, both are calibrated, and it is
+about 4× faster with no fold-split randomness.
+
+| check | result |
+|---|---|
+| k-fold closed form vs brute-force ridge refits, 300 spheres | max difference 5.8e-14; one subject per fold reproduces the leave-one-out formula (7e-16) |
+| contrasts 4–6 at 5000 permutations, k-fold (whole-brain folds, repeat 1) vs leave one subject out: correlation of accuracy / t maps | .95 / .98, .89 / .95, .88 / .95 |
+| same, median and maximum forced-choice accuracy | within 0.5 points (e.g. infl 4 > 2: 62.1 / 96.4 both) |
+| same, voxels at TFCE FWE .05: LOSO / k-fold / both | 51,186 / 50,104 / 48,910; 18,591 / 17,121 / 15,399; 24,357 / 23,456 / 20,772 |
+| same, voxel-level (accuracy max-statistic) FWE .05: LOSO / k-fold | 9,428 / 7,878; 970 / 716; 977 / 850 |
+| run time per contrast, 5000 permutations, 18 workers | LOSO 2.3–2.5 min, k-fold 9.2–10.9 min |
+| familywise error, 100 null datasets (random subjects' labels swapped), 500 permutations each: TFCE / accuracy max / t max | k-fold 8% / 2% / 5%; LOSO 7% / 3% / 3% (nominal 5%, SE 2.2%) |
+
+Script and outputs: `~/claude_work/sl_kfold/val_sl_kfold.{m,log,mat}`, `val_sl_kfold_ebpt.csv`
+(server).
+
+## Between-person SVM
+
+**Benchmark against LaBGAScore's TDT script** (`LaBGAScore_decoding_SVM_between_subjects`,
+libsvm on a precomputed kernel), HC vs CLBP, infl 4 > infl 2, 5000 permutations,
+2026-12-21:
+
+| run | AUC | permutation p | time |
+|---|---|---|---|
+| TDT, C = 1 | 0.586 | 0.103 | 4 min |
+| TDT, nested C | 0.585 | 0.262 | 4.5 min |
+| engine v9.0, C = 1, TDT's folds | 0.590 | 0.065 | 10.6 min |
+| engine v9.0, nested C, TDT's folds | 0.578 | 0.097 | 186 min |
+| engine v9.0, nested C, its own folds | 0.635 | 0.009 | 200 min |
+| engine v9.0, voxels z-scored, C = 1 | 0.600 | 0.033 | 12.5 min |
+| searchlight, 5000 permutations | TDT (SVM per sphere): ~18 days projected; engine (ridge): 9.5 min | | |
+
+The fold split moved the AUC more (0.58-0.64) than the pipeline or C did, hence 10
+repeated splits by default; the Gram core then made the engine as fast as TDT's kernel.
+TDT's remaining weaknesses: its scaling and nuisance residualisation see the test
+subjects, it has no class weights, one split and no weight-map inference.
+
+**Reference run** (2026-12-22, v9.2; raw, `'auto'`, 10 repeats, 5000 permutations; 22 min):
+AUC 0.651 (DeLong 0.560-0.742), permutation p = 0.0028, balanced accuracy 61.1%
+(sensitivity 84.1, specificity 38.0: the threshold is not calibrated); AUC over the 10
+repeats 0.601-0.688; training subjects separable, C tuned in 2 of 50 folds. Searchlight:
+TFCE FWE 350 voxels (6 clusters, max AUC 0.76), voxel-level FWE 7, TFCE FDR 6,795.
+`c2b` bootstrap (7 min): 0.6% of voxels at the p floor, none at FDR q < .05.
+
+**Nuisance tools** (in-fold residualisation, strata, site folds, nuisance benchmark,
+`'zscorevoxels'`) were checked to leave results without nuisance variables unchanged;
+in-fold residualisation follows LaBGAScore's `residualizeFold` rules.
+
+## Single-trial regression
+
+**Engine equivalence** (`mvpa_st_predictive_model`, 2026-12-22, 24-subject eBPT test
+object, 348 trials × 100,059 voxels): weights and cross-validated predictions equal
+`@predictive_model` `fit`/`predict` with `fit_lassopcr`/`fit_pcr` per fold (~1e-13);
+covariates partialled in-fold; trial weights equal duplicated trials; tuned runs with
+permutations and bootstrap complete with and without covariates.
+
+**Which algorithms the engine accepts: only `'lassopcr'` and `'pcr'`, by decision**
+(2026-12-22). Benchmarked against `@predictive_model`'s regression algorithms on the same
+24-subject test object (348 trials, GM mask, 62,850 voxels; VAS rating): identical
+subject-grouped outer folds (k 10, stratified) and inner folds (4), each algorithm tuned
+on pooled inner r over a 7-point grid (Lambda `s/n_train·10^(-3:3)`, BoxConstraint
+`10^(-3:3)/s`, `s` = median squared row norm), all-data model at the median chosen grid
+point.
+
+| algorithm | r within subject (p) | r overall | time | weight-map r with lassopcr |
+|---|---|---|---|---|
+| `lassopcr` (engine) | **0.23** (0.002) | 0.03 | 5 s | 1 |
+| `pcr` (engine) | **0.24** (0.002) | −0.02 | 3 s | 0.70 |
+| `svr` (fitrsvm, linear kernel) | **0.24** (0.005) | 0.01 | 554 s | 0.59 |
+| lasso regression (fitrlinear, Learner leastsquares) | 0.16 (0.03) | 0.13 | 273 s | 0.66 |
+| `linear_svr` (fitrlinear) | 0.14 (0.08) | 0.06 | 202 s | 0.52 |
+| registry `ridge` | 0.12 (0.14) | 0.01 | 217 s | 0.57 |
+| ridge regression (Learner leastsquares) | 0.12 (0.11) | 0.10 | 183 s | 0.69 |
+| registry `lasso` | no model: all weights 0 | | 127 s | |
+
+- The engine's two algorithms predict as well as the best alternative at 100–200× less
+  time; every model predicts within subjects, none between them (r between subjects ≤ 0.11).
+- **Every fitrlinear-based fit is irreproducible as run**: its stochastic solver is not
+  seeded on the parallel workers, and two runs differed (lasso regression r within 0.10,
+  p 0.16, then 0.16, p 0.03). `lassopcr`, `pcr` and `svr` were identical across runs.
+- The registry's `ridge`/`lasso` are SVR loss with that penalty (fitrlinear's default
+  Learner is `'svm'`, see [MVPA on a covariate](#mvpa-on-a-covariate)); registry `lasso`
+  shrank every weight to 0, its predictions constant to 1e-14.
+- Weight maps of the SVR-loss models resemble each other (r 0.90–0.96) more than
+  `lassopcr` (0.52–0.59); ridge regression is closest to `pcr` (0.84).
+- Tree, random-forest, neural-net and GP regressors return no voxel weights, so they
+  cannot produce a signature map.
+
+To be repeated on the full object (196 subjects) once `model_2_singletrial` is complete.
+Script and outputs: `~/claude_work/st/bench/bench_c2f_algorithms.{m,csv,mat}` (server).
+
+## Bootstrap and stability selection
+
+eBPT model_1 within-person SVM, 5000 resamples, p = 62,664; every stable voxel also in
+the FDR map at π = 0.9:
+
+| E(V) budget (π = 0.9) | k | c4 | c5 | c6 |
+|---|---|---|---|---|
+| bootstrap FDR q < .05 (for reference) | - | 4108 | 1232 | 1547 |
+| **1 (default)** | 223 | **46** | **0** | **13** |
+| 10 | 708 | 112 | 9 | 21 |
+| 50 | 1583 | 214 | 36 | 50 |
+| 200 | 3166 | 384 | 113 | 121 |
+| CANlab tutorials: k = 2000, π = 0.6 (E(V) ≤ 319) | 2000 | 704 | 355 | 457 |
+
+CanlabCore's `stability_selection` default (k = 10% of p, π = 0.6) would imply
+E(V) ≤ 3133 here; for MVPA on a covariate at p ≈ 149k the class defaults (k = 2000,
+π = 0.6) bound E(V) at 134, while the derived k ≈ 345 gives 1.
+
+## TFCE
+
+- **Calibration of the `'regression'` null** (simulated): 5.0% rejections with no
+  covariate (200 datasets), 4.8% with a covariate correlated .5 with the predictor (800),
+  100% for a true slope of .5 (200).
+- **The 2026 LaBGAScore TFCE overhaul** found the stack calling pTFCE, a different
+  algorithm, with mismatched arguments, and repaired both permutation schemes: the
+  two-sample null had been degenerate (residuals and labels permuted by the same index),
+  and one-sample with covariates could never reject (the intercept sat in the nuisance
+  design, so Freedman-Lane returned the effect to every permuted dataset).
+- **Group design with `nuisance_covs`, before 2026-12-16:** its TFCE map was the
+  unadjusted two-sample t.
+- **Extent thresholds.** In one analysis `k >= 50` removed all 42 surviving TFCE voxels;
+  in another, four clusters held 91.5% of the surviving voxels and the fifth had 29.
+- **Sign** (2026-12-17): before, every two-sided TFCE cluster was listed as positive.

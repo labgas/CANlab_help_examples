@@ -10,8 +10,14 @@ This is not a conventional software package: there is no build system, linter, o
 
 ## State of the work in this repo
 
-**Documentation.** `README.md` exists and documents how LaBGAS actually uses this
-framework, including the dependency on the sibling `LaBGAScore` repo. Script header
+**Documentation.** Split in two since 2026-12-22. `README.md` is for people running the
+scripts: workflow, conventions, what each analysis asks and which options matter, and the
+dependency on the sibling `LaBGAScore` repo. `VALIDATION.md` holds the evidence behind the
+defaults: benchmarks, defects found, null calibrations, reference runs, under the same
+headings. Keep them apart: a new measurement goes in `VALIDATION.md` with its date, and
+the README gets at most the one-line conclusion. The four multivariate analyses (`prep_3a`
+MVPA on a covariate, `prep_3c`, `prep_3d`, `c2f`) share one README chapter with identical
+sub-headings; keep a new option or analysis in that structure. Script header
 comments (USAGE/OPTIONS/NOTES) are maintained alongside the code; when you add an option,
 document it in the header of the script that consumes it, in the same `% * name` style.
 
@@ -453,8 +459,8 @@ license "no diffuse association exists".
 ## The SVM path (prep_3c/c2 v9.0, Dec 2026)
 
 Overhauled 2026-12-18/19 and validated on proj_eBPT_Yoni model_1 (study copies `s8e`
-and `s9d`). Usage, benchmark and reference numbers are in the README's "Within-subject
-SVM" section; this section is what not to break.
+and `s9d`). Usage is in the README's "Within-person SVM" section, benchmark and reference numbers in
+`VALIDATION.md`; this section is what not to break.
 
 **Why the old engines disagreed**: three engine defects, not the data.
 - `'pmobj'` (WIP, removed): `cv_splitter.repeated_kfold` ignores groups, so a subject's
@@ -517,12 +523,16 @@ work. Keep these right:
 
 **Searchlight (v9.1).** Ridge, not the SVM, on purpose: permutation inference refits
 every sphere per permutation, which only a closed form makes affordable. It was
-validated before it went in (README table): agreement with a per-sphere SVM within CV
+validated before it went in (`VALIDATION.md` table): agreement with a per-sphere SVM within CV
 noise, and familywise error 4-7% on 100 sign-flipped null datasets. Keep it that way:
 - the held-out prediction formula `(f .* (H * f) - h) ./ (1 - h)` with
   `H = I - lambda * inv(K + lambda I)` was checked against brute-force refits (max
   difference 1e-15); a change to the model (intercept, centering, per-image rows instead
   of paired differences) breaks it and the sign-flip null with it;
+- the k-fold option (v9.5, `'folds'`) uses `pred_T = 1 - F_T (I - H_TT) \ (F_T - (HF)_T)`,
+  exact (5.8e-14 vs refits) and identical to the formula above for one subject per
+  fold; folds must be constant within subject. Leave one subject out stays the default
+  (faster, no fold-split randomness);
 - `c2` shows both the TFCE and the voxel-level FWE map: with a widespread effect
   (eBPT model_1) TFCE merges into one cluster over most of the mask, so it alone does
   not localise;
@@ -559,8 +569,8 @@ canlab/CanlabCore#95 removes; `prep_3c` skips it with a warning once it is gone.
 ## The between-person SVM path (prep_3d/c2b v9.x, Dec 2026)
 
 Rewritten 2026-12-21/22 and validated on proj_eBPT_Yoni model_1 (HC vs CLBP, study copies
-`s10`/`s11`); benchmark against LaBGAScore's TDT script and reference numbers in the
-README's "Between-person SVM" section. `prep_3e` (the same on condition images) is
+`s10`/`s11`); benchmark against LaBGAScore's TDT script and reference numbers in
+`VALIDATION.md`, usage in the README's "Between-person SVM" section. `prep_3e` (the same on condition images) is
 retired into `mygroupnamefield_svm_between = 'conditions'`.
 
 **Files.** `svm_betweenperson_get_data` (one image per subject, group and nuisance

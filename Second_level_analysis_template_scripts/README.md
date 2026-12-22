@@ -4,6 +4,7 @@ This document describes how **LaBGAS** (Laboratory for Brain-Gut Axis Studies, K
 
 If you are new to this repo, read this file top to bottom once, then use the [script reference table](#script-reference) as a lookup when running or editing a specific script.
 
+
 ## Contents
 
 - [What this is](#what-this-is)
@@ -13,12 +14,18 @@ If you are new to this repo, read this file top to bottom once, then use the [sc
 - [Shared data model](#shared-data-model)
 - [Masks and the data grid](#masks-and-the-data-grid)
 - [`a2_set_default_options.m` and the capitalization convention](#a2_set_default_optionsm-and-the-capitalization-convention)
-- [Within-subject SVM: engine, inference and benchmark](#within-subject-svm-engine-inference-and-benchmark)
-- [Between-person SVM: engine, nuisance variables and benchmark](#between-person-svm-engine-nuisance-variables-and-benchmark)
+- [Multivariate models: shared principles](#multivariate-models-shared-principles)
+- [TFCE](#tfce)
+- [Site harmonisation with ComBat](#site-harmonisation-with-combat)
 - [Script reference](#script-reference)
 - [What you need on the MATLAB path](#what-you-need-on-the-matlab-path)
 - [The `LaBGAScore` dependency](#the-labgascore-dependency)
+- [Dependency and provenance documentation](#dependency-and-provenance-documentation)
 - [Out of scope](#out-of-scope)
+
+Benchmarks, defects found, null calibrations and reference runs behind the defaults are in
+[`VALIDATION.md`](VALIDATION.md); what not to break when editing the scripts is in
+[`CLAUDE.md`](CLAUDE.md).
 
 ## What this is
 
@@ -53,11 +60,11 @@ where `M` is the number of the **first-level** model the second-level model is b
 - `prep_1_set_conditions_contrasts_colors.m`
 - `prep_1b_prep_behavioral_data.m`
 
-**Group 2 — core analysis scripts**, in `core_scripts_to_run_without_modifying/` (17 scripts, listed in full in the [script reference](#script-reference) below).
+**Group 2 — core analysis scripts**, in `core_scripts_to_run_without_modifying/` (19 scripts, listed in full in the [script reference](#script-reference) below).
 
 Both directories also contain many other scripts not covered here — see [Out of scope](#out-of-scope).
 
-Not every script gets copied into every study's model folder: the 4 Group 1 scripts plus `prep_2_load_image_data_and_save.m` and `prep_3_calc_univariate_contrast_maps_and_save.m` are always needed (core setup and image/contrast loading, a prerequisite for everything else). The remaining 15 Group 2 scripts are added only as a given model's specific analyses require them.
+Not every script gets copied into every study's model folder: the 4 Group 1 scripts plus `prep_2_load_image_data_and_save.m` and `prep_3_calc_univariate_contrast_maps_and_save.m` are always needed (core setup and image/contrast loading, a prerequisite for everything else). The remaining 17 Group 2 scripts are added only as a given model's specific analyses require them.
 
 ## Per-study workflow
 
@@ -66,9 +73,9 @@ Not every script gets copied into every study's model folder: the 4 Group 1 scri
 3. Run `prep_1_set_conditions_contrasts_colors.m` (defines `DAT`), optionally `prep_1b_prep_behavioral_data.m` (attaches `DAT.BEHAVIOR`/`DAT.BETWEENPERSON` — required for group definitions). Unlike `a_set_up_paths_always_run_first.m` and `a2_set_default_options.m`, these two scripts are where the study's conditions, contrasts, colors, behavioral variables, and between-person groups are actually defined, so they typically need **extensive**, not light, study-specific editing — the checked-in versions are worked examples for one study's design, not templates to run with minor tweaks. Many more worked examples are available in LaBGAS's project folders on the KU Leuven server and in LaBGAS's GIN/GitHub repos.
 4. Lightly edit the `prep_2`/`prep_3` copies' first section (the `a_set_up_paths_always_run_first` call).
 5. Run `prep_2_load_image_data_and_save.m` → `prep_3_calc_univariate_contrast_maps_and_save.m`.
-6. Copy in and run whichever further Group 2 scripts the model needs, lightly edited as above, in roughly this dependency order:
+6. Copy in and run whichever further Group 2 scripts the model needs, lightly edited as above, in roughly this dependency order (the four multivariate analyses are described together under [Multivariate models](#multivariate-models-shared-principles)):
    - **Univariate GLM:** `prep_3a_run_second_level_regression_and_save.m` → `c2a_second_level_regression.m`
-   - **SVM:** `prep_3c_run_SVMs_on_contrasts_masked.m` → `c2_SVM_contrasts_masked.m`
+   - **Within-person SVM (conditions):** `prep_3c_run_SVMs_on_contrasts_masked.m` → `c2_SVM_contrasts_masked.m`
    - **Between-person SVM (groups):** `prep_3d_run_SVM_betweenperson_contrasts.m` → `c2b_SVM_betweenperson_contrasts.m`
    - **Signatures:** `prep_4_apply_signatures_and_save.m` → `d_signature_responses_generic.m` / `d10_signature_riverplots.m` / `h_signature_responses_group_diff.m`
    - **Searchlight correlation:** `e1_corr_patterns.m` (no `prep_4` dependency)
@@ -128,334 +135,249 @@ entry in the fork's `a2` template for new models. The first version of a script 
 model takes its options from the study's `a2`; lettered copies (b, c, ...) override them
 in their own option block.
 
-## MVPA on a covariate: engines, masking and pattern inference
+## Multivariate models: shared principles
 
-`prep_3a`'s `domvpa_reg_cov` block asks whether a multivariate brain pattern
-predicts a continuous design column out of sample. Three things about it are
-easy to get wrong and are now options rather than assumptions.
+Four analyses fit a multivariate model to brain images and ask whether it predicts
+something out of sample. They differ in what is predicted from what, but since 2026-12
+they are built to the **same principles**, so a result from one can be read like a result
+from another:
 
-**`mvpa_engine` selects how the inner CV is built**, and that choice dominates
-the result. `'legacy'` and `'predictive_model'` both tune by a round-robin over
-row index, blind to the outer folds' structure; `'tuned_nested'` rebuilds the
-inner splitter from the training subset's strata per outer fold, as CanlabCore's
-tutorials teach. Measured on one real dataset with identical data, folds and
-mask: **+0.0158 for both round-robin engines against +0.1812 for
-`tuned_nested`**. On that evidence `'tuned_nested'` became the default on
-2026-10-05; `'legacy'` was the default before, so **a model fitted earlier and
-reporting a null MVPA result may be reporting the engine rather than the data**,
-and is worth refitting before it is believed.
-
-**The defaults are a recommended SET, not independent knobs.** `a2` now ships
-proj_discoverie model_2k's configuration, documented in full in `prep_3a`'s
-header under *THE RECOMMENDED CONFIGURATION*:
-
-| option | default | why it is part of the set |
-|---|---|---|
-| `mvpa_engine` | `'tuned_nested'` | the inner-CV design above |
-| `algorithm_mvpa_reg_cov` | `'cv_lassopcr'` | the grid tunes `lasso_num`, the L1 path step, which exists only for lassopcr — change one and you must change the other (see the table below) |
-| `grid_mvpa_reg_cov` | `struct('lasso_num', 1:12)` | the path step, which is what the tutorials tune |
-| `inner_k_mvpa_reg_cov` | `4` | chosen independently of `nfolds_mvpa_reg_cov` |
-| `holdout_set_method_mvpa_reg_cov` | `'strata'` | the only method that balances folds on a design column, which is what `tuned_nested`'s inner splitter needs |
-| `cv_strata_mvpa_reg_cov` | `{}` — **the one value a study must supply** | which column carries the structure (site, cohort, batch) has no generic answer; `tuned_nested` **errors** rather than fitting untuned |
-| `cv_seed_mvpa_reg_cov` / `tuned_seed_mvpa_reg_cov` | `20260923` / `20260925` | fixed, and deliberately distinct — see below |
-| `nperm_mvpa_reg_cov` | `0` | **not a reportable state**: see the caveat below |
-
-Two consequences of changing one value in isolation: `'cv_pcr'` with the default
-grid silently un-tunes the model (now guarded — see below), and
-`'no_group'`/`'group'` silently removes the structure the inner splitter is built
-from.
-
-**Which algorithms `tuned_nested` accepts, and the grid each one needs.**
-lassopcr is the default and the only one exercised on real data, but not the only
-one that works. The grid's *field name* must be a hyperparameter that algorithm
-accepts, under exactly that name:
-
-| `algorithm_mvpa_reg_cov` | `grid_mvpa_reg_cov` field | |
-|---|---|---|
-| `'cv_lassopcr'` | `lasso_num` | **default** |
-| `'cv_pcr'` | `numcomponents` | works |
-| `'linear_svr'`, `'lasso'`, `'ridge'` | `Lambda` | works (`fitrlinear`) |
-| `'svr'` | `BoxConstraint`, `Epsilon` or `KernelScale` | works, **linear kernel only** |
-
-**Refused up front:** `tree_regressor`, `rf_regressor`, `nnet_regressor`, `gp`.
-None exposes one coefficient per voxel, so there is no weight map to build and
-nothing for `c2a` to bootstrap. Measured on 40 × 200 synthetic data, the first
-three return a `[0 0]` weight vector; `gp` returns `[1 1]`, because
-`RegressionGP`'s `Beta` holds the explicit-basis coefficient rather than
-per-feature weights — so its map would be *wrong* rather than missing. For a
-non-linear regressor the honest route is a permutation test on prediction
-accuracy with no weight map, which this engine does not do. Classification
-algorithms are not candidates at all: the task is hardcoded to regression, and
-this block predicts a continuous covariate — use `prep_3c`/`c2` for groups.
-
-**The trap this closes.** `fit_pcr` and `fit_lassopcr` read their option *by
-name* and ignore everything else, so `'cv_pcr'` with the default `lasso_num` grid
-fitted the **identical** model at all twelve grid points — verified, weights
-identical to 0.000e+00 — scored them identically, and reported `lasso_num = 1` as
-"chosen", with no error and no tuning at all. That pairing is now refused before
-any fitting. The registry algorithms were never exposed to it, since MATLAB's
-`fit*()` functions reject an unknown parameter name outright. Related: **only the
-first field of the grid is tuned**, and a multi-field grid now warns.
-
-**`nperm_mvpa_reg_cov = 0` is a starting point, not a recommendation.** With no
-null, `predict()` returns `pred_outcome_r`, `mse`, `rmse`, `meanabserr` and
-`cverr` — none of which is inferential — so the correlation cannot be tested.
-Before reporting, either set it `> 0` (it re-runs the whole CV per permutation;
-check the printed time estimate) or obtain the null elsewhere, as
-proj_discoverie does in its `s7c`. It stays `0` in the defaults because the cost
-is large and the choice should be deliberate.
-
-**`domask_mvpa_reg_cov` (default true) masks the features.** The univariate
-branch masks the statistic image *after* fitting, which is correct because each
-voxel's test is independent. MVPA is different — the decomposition runs over
-every included voxel, so unmasked non-brain tissue shapes the components and the
-prediction, and no post-hoc mask undoes it. Leaving this off means fitting on
-~36% white matter, CSF and edge.
-
-**`cv_seed_mvpa_reg_cov` and `tuned_seed_mvpa_reg_cov` are separate.** The first
-seeds the outer partition, the second the inner tuning folds. One value for both
-cannot reproduce a run that used different ones, and the failure is silent — the
-fit still runs and still looks reasonable, on a different hyperparameter. Both
-now default to a **fixed integer rather than `[]`**: unseeded, the fold split and
-therefore `pred_outcome_r` change on every run, which is the wrong default for
-anything reportable. The particular values are arbitrary — change them
-deliberately, not by accident.
-
-**Pattern inference belongs in `c2a`, not `prep_3a`.** `prep_3a` answers *is the
-model better than chance*; only if that is significant is *which voxels* worth
-the cost. So `dobootstrap_mvpa_reg_cov` in `c2a` runs the bootstrap and stability
-selection, and `mvpa_engine` there picks which bootstrap — exclusively, never
-both. `tuned_nested` and `predictive_model` take the same path, bootstrapping the
-saved `@predictive_model` object rather than refitting: this is how
-proj_discoverie model_2k's tuned `immune_PC1` pattern was bootstrapped
-(`s6c1t` → `s7c`, r = +0.181, p = .0445), where the study script had to pin
-`mvpa_engine = 'predictive_model'` by hand to reach that branch while reading
-`s6c1t`'s results. Routing `tuned_nested` there removes the manual step. Three
-cautions:
-
-- **Seeded resampling needs CanlabCore `b531ca83` (2026-12-01) or later.** Before
-  it, `@predictive_model`'s `fit()` re-seeded the global random stream with
-  `random_state` and the resampling methods drew from that stream, so with a seed
-  set every resample after the first was identical: collapsed bootstrap SEs,
-  one-valued permutation nulls, 0/1 stability frequencies. Since it, each
-  resample has its own substream and `parfor` runs only when `use_parallel` is
-  set. `c2a` (v8.7) therefore sets `use_parallel = true` and seeds the bootstrap
-  with `boot_seed_mvpa_reg_cov`, and refuses to seed on an older CanlabCore.
-  None of our reported runs was seeded (the `tuned_nested` refit carried no
-  `random_state`), so none was hit directly. Results from the `predictive_model`
-  engine with a seed on an older CanlabCore are invalid.
-- **Bootstrap z/p collapse on strongly regularised models.** Weights come out
-  near-identical across resamples, the empirical p floors at `2/(nboot+1)` for
-  every voxel, and the FDR mask means nothing. `c2a` counts voxels at the floor
-  and says so in the report; stability selection is the inference to read there.
-  Since `c2a` v9.2 that is also when it runs: `dostabilityselection_mvpa_reg_cov =
-  'auto'` (default) runs it only when more than half the voxels sit at the floor;
-  `true`/`false` force it. `nstab_mvpa_reg_cov` now only caps how many bootstrap
-  columns it uses (empty or ≤ 0 = all); the template's 0, meant for `prep_3a`,
-  used to make the saved-object path error.
-  This warning comes from the `@predictive_model` class documentation, not from a
-  measurement on our data, and identical resamples are exactly what the seeding
-  defect above produced - check the distinct-resample count before attributing
-  a collapse to regularisation.
-- **Stability selection's threshold and top-`k` are coupled.** Meinshausen &
-  Bühlmann (2010) bound `E(V) ≤ k²/((2π−1)p)` for `π > 0.5`. The class defaults
-  (`k = 2000`, `π = 0.6`) control nothing at brain scale — at `p ≈ 149k` they
-  bound `E(V)` at 134. Leave `stab_k_mvpa_reg_cov` empty and `c2a` derives it
-  from `stab_threshold_mvpa_reg_cov` (0.9) and `stab_EV_mvpa_reg_cov` (1),
-  giving `k ≈ 345`. The implied `E(V)` is always printed.
-
-## Within-subject SVM: engine, inference and benchmark
-
-`prep_3c` classifies the two conditions of a within-subject contrast (one image per
-subject per condition) with a linear SVM; `c2` reports and maps the result. Since v9.0
-(2026-12) the default engine is `ml_method_svm = 'predictive_model'`
-(`svm_contrasts_predictive_model.m`):
-
-- **Folds** are grouped by subject (both images of a subject in one fold) and
-  stratified on `DAT.BETWEENPERSON.group` when it exists.
-- **C** (`tune_C_svm`, default `'auto'` since v9.4): nested CV on fitclinear's Lambda
-  path, inner grouped folds rebuilt from the training subjects, criterion d_within, but
-  only in outer folds whose training images are NOT separable at C = 1; separable folds
-  (the usual whole-brain case) keep C = 1. `true` always tunes, `false` fixes C = 1. The
-  all-image model takes the median log10 C over the outer folds (v9.3; `mode()` returned
-  the lowest C whenever the folds disagreed).
-- **Repeated CV** (`repeat_folds_svm`, default 10 since v9.4): forced choice of the
-  decision values averaged over 10 fold splits, because one split of ~200 subjects is
-  noisy; the permutation test repeats the whole repeated procedure.
-- **Engine core** (v9.4, `svm_linear_path_gram.m`, shared with `prep_3d`): every fit in
-  the span of its training images from one Gram matrix, exact for the L2 SVM and 15-44x
-  faster. fitclinear is run to the optimum (`'BetaTolerance'` 0,
-  `'DeltaGradientTolerance'` 1e-8, `'IterationLimit'` 1e6) with a fixed seed, and so is
-  the all-image model `c2` bootstraps: the defaults stopped at ~8x the minimum objective
-  (weights r = .998 with the optimum).
-- **Primary metric: forced choice**, the share of subjects whose +1 image scores above
-  their -1 image, with a binomial p and Clopper-Pearson CI. Single-interval balanced
-  accuracy and AUC are reported too.
-- **Permutation test of the whole procedure** (`nperm_svm`, default 1000, 5000 for
-  publication): labels are swapped within subjects and the tuning is redone.
-- **Weight-map inference runs in `c2`**, as for `prep_3a`/`c2a`: a bootstrap of the
-  saved full-data model with whole subjects resampled (`dobootstrap_svm`, `boot_n_svm`,
-  `cons2boot_svm`), and stability selection from the bootstrap weights, with k derived
-  from `stab_threshold_svm` and a target number of false selections `stab_EV_svm`, at
-  no extra fits. It is only worth running once the permutation test says the classifier
-  beats chance. Since `c2` v9.2, `dostabilityselection_svm = 'auto'` (default) runs
-  stability selection only when the bootstrap collapses (see below); `true`/`false`
-  force it.
-
-**Reading the bootstrap and stability maps.** The bootstrap FDR map is the primary
-weight-map inference. Stability selection asks something stricter: is the voxel among
-the top k |weights| in at least π of the resamples? With the defaults (π = 0.9,
-E(V) = 1) the Meinshausen-Bühlmann bound allows one false voxel in expectation, a
-familywise-type criterion, where FDR allows 5% of the selected voxels; and a dense
-L2-SVM spreads its weight over thousands of voxels, so a top-k of a few hundred is
-harsh. Expect far fewer stable than FDR voxels. Measured on proj_eBPT_Yoni model_1
-(5000 boots, p = 62,664; every stable voxel also in the FDR map at π = 0.9):
-
-| E(V) budget (π = 0.9) | k | c4 | c5 | c6 |
+| | MVPA on a covariate | Within-person SVM | Between-person SVM | Single-trial regression |
 |---|---|---|---|---|
-| bootstrap FDR q < .05 (for reference) | - | 4108 | 1232 | 1547 |
-| **1 (default)** | 223 | **46** | **0** | **13** |
-| 10 | 708 | 112 | 9 | 21 |
-| 50 | 1583 | 214 | 36 | 50 |
-| 200 | 3166 | 384 | 113 | 121 |
-| CANlab tutorials: k = 2000, π = 0.6 (E(V) ≤ 319) | 2000 | 704 | 355 | 457 |
+| scripts | `prep_3a` → `c2a` | `prep_3c` → `c2` | `prep_3d` → `c2b` | `prep_3f` → `c2f` |
+| predicts | a continuous between-person variable | which of two conditions an image is | which of two groups a subject is in | a trial-wise rating |
+| from | one image per subject | two images per subject | one image per subject | one image per trial |
+| model | lasso-PCR (tuned) | linear SVM (L2) | linear SVM (L2), classes weighted | lasso-PCR (tuned) |
+| primary metric | r (observed vs predicted) | forced choice | AUC with DeLong CI | r overall, within and between subjects |
+| permutation | outcome shuffled | labels swapped within subjects | labels shuffled within folds | trials within subjects, subject means between them |
+| searchlight | — | ridge, sign-flip null | ridge, label null | — |
+| engine | `mvpa_reg_cov_tuned_nested` | `svm_contrasts_predictive_model` | `svm_betweenperson_predictive_model` | `mvpa_st_predictive_model` (v7) |
 
-CanlabCore's own `stability_selection` default (k = 10% of p, π = 0.6) would imply
-E(V) ≤ 3133 here. Only 1.4-3.4% of voxels were at the bootstrap p floor, so the
-bootstrap did not collapse and the FDR map is the one to read. Stability selection
-earns its place when the bootstrap does collapse: the CanlabCore docs warn that
-strongly regularised linear SVMs give near-identical weights on every resample, so
-nearly every voxel sits at the p floor and FDR cannot rank them, while their |w| ranks
-still can. Hence `'auto'`. The defaults are kept; raise `stab_EV_svm` for a more
-liberal map, and report the printed E(V) with it. Caveat for a methods section: the
-bound assumes subsampling at n/2, and these resamples are drawn with replacement
-(Shah & Samworth 2013), so read E(V) as an order of magnitude.
+**The shared principles:**
 
-**Benchmark** (`svm_contrasts_benchmark.m`, `svm_contrasts_benchmark_C.m`; results in
-`svm_contrasts_benchmark_results.csv` and `svm_contrasts_benchmark_C_results.csv`):
-proj_eBPT_Yoni model_1, n = 195, three stimulation-level contrasts, 3 fold seeds, the
-same folds for every engine.
+1. **Folds are grouped and stratified.** All images of a subject are in the same fold;
+   folds are balanced on the between-person group (and on any column you name), and
+   seeded, so a rerun gives the same split.
+2. **Tuning is nested.** The hyperparameter (lasso path step, SVM C) is chosen on inner
+   folds rebuilt from the training subjects of each outer fold, so the test fold never
+   informs it. For the SVMs, `'auto'` tunes only when the training images are not
+   separable at C = 1; whole-brain images almost always are, and then C does not matter.
+3. **The permutation test reruns the whole procedure**, tuning included, with the same
+   folds. Its p-value is the test of "better than chance"; report it with the metric.
+4. **One split is noisy.** The SVMs average decision values over 10 repeated splits by
+   default; the others report one split, seeded.
+5. **Two questions, two scripts.** The `prep_` script answers *does the model predict?*
+   and saves the model refitted on all data. Only if it does is *which voxels?* worth the
+   cost, and the `c` script answers that: a bootstrap of the saved model with whole
+   subjects resampled, an FDR map of the bootstrap p-values, and stability selection
+   when the bootstrap collapses (`'auto'`; see [below](#reading-the-bootstrap-and-stability-maps)).
+6. **Masks are applied to the features before fitting**, through
+   `plugin_resample_mask_to_data` (see [Masks](#masks-and-the-data-grid)): the mask
+   defines what the model can use, not only what is displayed.
+7. **Searchlights use closed-form ridge**, because permutation inference refits every
+   sphere for every permutation. Maps are corrected by TFCE FWE (primary) and the voxel
+   maximum; TFCE FDR is a secondary option.
+8. **Nuisance variables are removed inside each fold**, coefficients from the training
+   subjects only, where the design allows (between-person SVM, single-trial regression).
 
-| finding | numbers |
-|---|---|
-| all non-degenerate SVMs agree (fitclinear, fitcsvm C = 1, legacy `predict` C = 1) | forced choice about 91.5 / 72 / 81.5% |
-| legacy `'EstimateParams'` picks C = eps, the class-mean-difference classifier | 9-10 points worse |
-| the former `'pmobj'` engine's `cv_splitter.repeated_kfold` ignores subjects | pair leakage; engine dropped |
-| nested vs fixed C, whole-brain mask (images separable) | no difference |
-| nested vs fixed C, 500-2000 voxel ROIs | nested +2 points on average, up to +6, at ~11x the cost |
-| raw vs `zscoreimages` | no consistent difference |
-| subject centering | forced choice unchanged; single-interval accuracy/AUC become transductive. Not offered |
+Measured support for each of these choices is in [`VALIDATION.md`](VALIDATION.md); what
+not to break when editing the engines is in [`CLAUDE.md`](CLAUDE.md).
 
-Nested tuning is the default because it costs little where it does not matter and
-helps where it does. The report prints the training accuracy at C = 1, which shows
-which case applies.
+Each analysis below is described under the same headings: **question, cross-validation,
+model and tuning, is it better than chance, which voxels, searchlight, key options**.
 
-**Reference run**, proj_eBPT_Yoni model_1 (2026-12-22, v9.4; GM mask, 62,664 voxels,
-raw, `tune_C_svm = 'auto'`, 10 repeats, 5000 permutations): forced choice 92.3%
-(infl 4 > 2), 70.8% (4 > 3) and 84.6% (3 > 2), all permutation p = 0.0002; C was tuned in
-16, 48 and 34 of the 50 outer folds. The permutations took ~31 min per contrast on a
-parallel pool; `c2`'s 5000 bootstrap resamples ~11 min per contrast (1.4-3.3% of voxels
-at the p floor, so stability selection was skipped). v9.0 (2026-12-18; nested C, one
-split, 1000 permutations) gave 91.8 / 74.4 / 81.5%.
+### MVPA on a covariate (`prep_3a` → `c2a`)
 
-**Searchlight** (v9.1, `svm_contrasts_searchlight.m`; `dosearchlight_svm`,
-`searchlight_radius_svm` default 3, `cons2searchlight_svm`, `searchlight_alpha_svm`
-default 1). Per sphere, ridge regression of y = 1 on the subjects' paired differences
-(image + minus image -), no intercept, leave one subject out; forced choice per sphere,
-the whole-brain metric. Inference: `nperm_svm` sign-flip permutations (flipping a
-subject's difference is swapping its labels), FWE over the mask by TFCE of the t map of
-the held-out predictions and by the voxel-level maximum of forced choice. `c2` shows
-forced choice at both FWE thresholds, with montages and region tables; TFCE is the more
-sensitive, but with a widespread effect its clusters merge into one, so the voxel-level
-map is the one that localises.
+- **Question.** Does a brain pattern predict a continuous between-person design column
+  (`domvpa_reg_cov`)? One image per subject (a condition or contrast).
+- **Cross-validation.** Outer folds stratified on `cv_strata_mvpa_reg_cov` (**the one
+  value a study must supply**: site, cohort or batch; the default engine errors without
+  it), seeded by `cv_seed_mvpa_reg_cov`; inner folds (`inner_k_mvpa_reg_cov`, 4) rebuilt
+  from each training set, seeded separately by `tuned_seed_mvpa_reg_cov`.
+- **Model and tuning.** `mvpa_engine = 'tuned_nested'` (default since 2026-10-05) with
+  `algorithm_mvpa_reg_cov = 'cv_lassopcr'` and `grid_mvpa_reg_cov = struct('lasso_num', 1:12)`.
+  These defaults are a **set**: the grid field must be a hyperparameter of the chosen
+  algorithm, under exactly that name:
 
-Why ridge and not the SVM: permutation inference refits every sphere for every
-permutation. Ridge has closed-form leave-one-subject-out predictions, and all
-permutations of a sphere are one matrix product: 62,664 spheres x 1000 permutations with
-TFCE in < 1 min (32 workers), where a per-sphere SVM takes hours for one unpermuted map.
-Checks on proj_eBPT_Yoni (2026-12-19):
+  | `algorithm_mvpa_reg_cov` | `grid_mvpa_reg_cov` field | |
+  |---|---|---|
+  | `'cv_lassopcr'` | `lasso_num` | **default** |
+  | `'cv_pcr'` | `numcomponents` | works |
+  | `'linear_svr'`, `'lasso'`, `'ridge'` | `Lambda` | works (`fitrlinear`) |
+  | `'svr'` | `BoxConstraint`, `Epsilon` or `KernelScale` | works, linear kernel only |
 
-| check | result |
-|---|---|
-| ridge vs per-sphere linear SVM (C = 1, leave one subject out), 500 random spheres x 3 contrasts | r = .73-.82, as close as the SVM's 5-fold and leave-one-subject-out estimates agree with each other (.76-.88); ridge 0.6-1.5 points higher |
-| alpha 0.1 / 1 / 10 | within a point; 1 kept |
-| familywise error, 100 sign-flipped null datasets (200 permutations each) | accuracy max-statistic 4%, t max-statistic 4%, TFCE 7% (nominal 5%, SE 2.2%) |
-| model_1, radius 3 (median 91 voxels), 5000 permutations: voxels at TFCE / voxel-level FWE .05 | infl 4 > 2: 51,186 / 9,428; 4 > 3: 18,591 / 970; 3 > 2: 24,357 / 977 (max forced choice 96, 82, 83%) |
-| same, TFCE FDR q < .05 (secondary) | 57,300 / 32,268 / 38,878 |
+  Refused: `tree_regressor`, `rf_regressor`, `nnet_regressor`, `gp` (no weight per voxel,
+  so no map). A mismatched grid (e.g. `cv_pcr` with `lasso_num`) is refused before
+  fitting. `domask_mvpa_reg_cov` (default true) masks the features.
+- **Is it better than chance?** `nperm_mvpa_reg_cov` permutations of the whole nested
+  procedure. The default `0` is **not a reportable state**: without a null the
+  correlation cannot be tested. Set it before reporting (the report prints a time
+  estimate).
+- **Which voxels?** `c2a`: `dobootstrap_mvpa_reg_cov` bootstraps the saved
+  `@predictive_model`; `dostabilityselection_mvpa_reg_cov = 'auto'`. Needs CanlabCore
+  `b531ca83` (2026-12-01) or later for seeded resampling; `c2a` refuses to seed on an
+  older one.
+- **Searchlight.** None.
+- **Key options.** `mvpa_engine`, `algorithm_mvpa_reg_cov`, `grid_mvpa_reg_cov`,
+  `cv_strata_mvpa_reg_cov`, `inner_k_mvpa_reg_cov`, `nperm_mvpa_reg_cov`, the two seeds;
+  in `c2a` `dobootstrap_mvpa_reg_cov`, `boot_seed_mvpa_reg_cov`,
+  `dostabilityselection_mvpa_reg_cov`, `stab_threshold_mvpa_reg_cov`, `stab_EV_mvpa_reg_cov`.
+  `mvpa_engine` in `c2a` must match the engine `prep_3a` ran.
 
-Since v9.3 the searchlight also returns TFCE p_unc and FDR q per voxel; `c2`'s
-`tfce_correction_svm` (`'fwe'` default, `'fdr'`) picks the TFCE map shown, as
-`tfce_correction` in `c2a`. FWE stays primary; report an FDR map as secondary.
+A model fitted before 2026-10-05 with the then-default `'legacy'` engine and a null MVPA
+result may be reporting the engine rather than the data: refit it.
 
-**Update mode** (`refit_from_saved_svm = true`, set in a study copy for one run, never
-in `a2`): brings results saved by an older `prep_3c` up to date (C_best, searchlight)
-without rerunning the cross-validation and permutations. A normal run never needs it.
+### Within-person SVM (`prep_3c` → `c2`)
 
-The legacy engines' searchlight uses CanlabCore's `searchlight_disti_Lukas`, which
-canlab/CanlabCore#95 removes; `prep_3c` then skips it with a warning.
+- **Question.** Can a linear classifier tell the two sides of a within-subject contrast
+  apart (one image per subject per condition)?
+- **Cross-validation.** `nfolds_svm` (5) outer folds over subjects, stratified on
+  `DAT.BETWEENPERSON.group` when it exists, seeded by `cv_seed_svm`; `repeat_folds_svm`
+  (10) repeated splits with the decision values averaged.
+- **Model and tuning.** Linear SVM, `ml_method_svm = 'predictive_model'` (default since
+  v9.0; `'oofmridataobj'`/`'predict'` only reproduce older results). `tune_C_svm = 'auto'`:
+  nested C (inner criterion: separation of the paired decision values) only where the
+  training images are not separable at C = 1. The all-image model takes the median
+  log10 C over the folds.
+- **Is it better than chance?** Forced choice: the share of subjects whose + image scores
+  above their − image, with binomial p and Clopper-Pearson CI; single-interval balanced
+  accuracy and AUC are also reported. `nperm_svm` (1000; 5000 for publication)
+  permutations swap labels within subjects and redo everything.
+- **Which voxels?** `c2`: `dobootstrap_svm` (`boot_n_svm`, `cons2boot_svm`),
+  `dostabilityselection_svm = 'auto'`; also two-choice ROC and cross-classification
+  between contrasts.
+- **Searchlight.** `dosearchlight_svm`: per sphere, ridge on the subjects' paired
+  differences, forced choice per sphere; `nperm_svm` sign flips; TFCE FWE (primary),
+  voxel-level FWE, TFCE FDR (`tfce_correction_svm = 'fdr'` in `c2`). Leave one subject
+  out by default; `searchlight_cv_svm = 'kfold'` uses the whole-brain model's folds
+  instead (v9.5): near-identical maps, about 4× the run time
+  ([validation](VALIDATION.md#within-person-svm)). With a widespread effect TFCE merges into one cluster, so the
+  voxel-level map is the one that localises.
+- **Key options.** `ml_method_svm`, `maskname_svm`, `myscaling_svm`, `tune_C_svm`,
+  `nfolds_svm`, `inner_k_svm`, `repeat_folds_svm`, `cv_seed_svm`, `nperm_svm`,
+  `dosearchlight_svm` (+ `searchlight_radius_svm`, `searchlight_alpha_svm`,
+  `searchlight_cv_svm`, `cons2searchlight_svm`); in `c2` the bootstrap, stability and
+  threshold options.
+- **Update mode.** `refit_from_saved_svm = true`, set in a study copy for one run and
+  never in `a2`, brings results saved by an older `prep_3c` up to date without rerunning
+  the cross-validation and permutations. A normal run never needs it.
 
-## Between-person SVM: engine, nuisance variables and benchmark
+### Between-person SVM (`prep_3d` → `c2b`)
 
-`prep_3d` classifies subjects into two groups (`DAT.BETWEENPERSON` coded 1 / -1, e.g.
-patients vs controls) from one image per subject: a contrast
-(`mygroupnamefield_svm_between = 'contrasts'`, default) or a condition (`'conditions'`,
-which replaced the retired `prep_3e`). `c2b` reports and maps the result. Both were
-rewritten in v9.0 (2026-12) on `svm_betweenperson_predictive_model.m`, on the same Gram
-core as `prep_3c` (`svm_linear_path_gram.m`):
+- **Question.** Can a linear classifier tell two groups of subjects apart (e.g. patients
+  vs controls, `DAT.BETWEENPERSON` coded 1 / −1) from one image per subject: a contrast
+  (`mygroupnamefield_svm_between = 'contrasts'`, default) or a condition (`'conditions'`,
+  which replaces the retired `prep_3e`)?
+- **Cross-validation.** `nfolds_svm_between` (5) folds stratified on group and on any
+  `cv_strata_svm_between` columns (e.g. site), seeded; `repeat_folds_svm_between` (10)
+  repeated splits. `folds_var_svm_between` names a column that defines the folds instead
+  (leave one site out).
+- **Model and tuning.** Linear SVM, classes weighted equally
+  (`balance_svm_between = true`); `tune_C_svm_between = 'auto'` with inner criterion AUC;
+  median log10 C for the all-subject model.
+- **Is it better than chance?** **AUC with DeLong CI** is the primary metric; balanced
+  accuracy, sensitivity and specificity at threshold 0 are reported but the threshold is
+  not calibrated. `nperm_svm_between` (1000; 5000 for publication) permutations shuffle
+  labels within folds and redo everything.
+- **Nuisance variables** (all off by default). `covs_svm_between` regresses
+  `DAT.BETWEENPERSON` columns out of the images inside every fold (training subjects'
+  coefficients; whole brain and searchlight). The report then prints a **nuisance
+  benchmark**: how well the nuisance variables alone predict group, i.e. how much they
+  could be doing the work. `myscaling_svm_between = 'zscorevoxels'` z-scores voxels
+  across subjects.
+- **Which voxels?** `c2b`: subject bootstrap of the all-subject model
+  (`dobootstrap_svm_between`, `boot_n_svm_between`), `'auto'` stability selection, FDR
+  and uncorrected maps with region tables.
+- **Searchlight.** `dosearchlight_svm_between`: ridge per sphere on the whole-brain
+  model's folds, AUC per sphere, label permutations within folds; TFCE FWE (primary),
+  voxel-level FWE, TFCE FDR (`tfce_correction_svm_between`).
+- **Key options.** All `*_svm_between` options in `a2`'s PREP_3D & C2B section.
 
-- **Folds** stratified on group (and on `cv_strata_svm_between` columns, e.g. site),
-  seeded; `repeat_folds_svm_between` (default 10) averages decision values over fold
-  splits. `folds_var_svm_between` names a column that defines the folds instead
-  (leave-one-site-out; one repeat).
-- **C**: `tune_C_svm_between = 'auto'` as within-subject, inner criterion AUC; median
-  log10 C for the all-subject model.
-- **Class imbalance**: `balance_svm_between = true` weights the classes equally
-  (`'Prior','uniform'`). **AUC (DeLong CI) is the primary metric**; balanced accuracy,
-  sensitivity and specificity at threshold 0 are reported but not calibrated.
-- **Permutation test of the whole repeated procedure** (`nperm_svm_between`, 1000; 5000
-  for publication), labels shuffled within folds.
-- **Nuisance variables** (all off by default; results without them are unchanged):
-  `covs_svm_between` regresses columns of `DAT.BETWEENPERSON` out of the images INSIDE
-  every fold, coefficients from the training subjects only (`svm_residualize_map`, the
-  rules of LaBGAScore's `residualizeFold`; whole brain and searchlight). The report
-  prints a nuisance benchmark: how well the nuisance variables alone predict group
-  (cross-validated AUC and a likelihood-ratio test), which says how much they could be
-  doing the work. `myscaling_svm_between = 'zscorevoxels'` z-scores voxels across
-  subjects.
-- **Searchlight** (`dosearchlight_svm_between`): ridge per sphere, closed-form CV on the
-  same folds, label permutations, TFCE and max-statistic FWE, TFCE FDR secondary
-  (`tfce_correction_svm_between`), as the within-subject searchlight.
-- **`c2b`**: subject bootstrap of the all-subject model (`boot_n_svm_between`), the
-  p-floor check and `'auto'` stability selection as `c2`, FDR and uncorrected maps,
-  searchlight maps and region tables. With `covs_svm_between`, the bootstrap runs on
-  images residualised on all subjects, as `prep_3d`'s all-subject model.
+LaBGAScore's TDT script `LaBGAScore_decoding_SVM_between_subjects` is legacy since
+2026-12: use it only to reproduce earlier analyses (DISCOVERIE, CFS).
 
-**Benchmark against LaBGAScore's TDT script** (`LaBGAScore_decoding_SVM_between_subjects`,
-libsvm on a precomputed kernel), proj_eBPT_Yoni model_1, HC (50) vs CLBP (145), infl 4 >
-infl 2, 5000 permutations, 2026-12-21:
+### Single-trial regression (`prep_3f` → `c2f`)
 
-| run | AUC | permutation p | time |
-|---|---|---|---|
-| TDT, C = 1 | 0.586 | 0.103 | 4 min |
-| TDT, nested C | 0.585 | 0.262 | 4.5 min |
-| engine v9.0, C = 1, TDT's folds | 0.590 | 0.065 | 10.6 min |
-| engine v9.0, nested C, TDT's folds | 0.578 | 0.097 | 186 min |
-| engine v9.0, nested C, its own folds | 0.635 | 0.009 | 200 min |
-| engine v9.0, voxels z-scored, C = 1 | 0.600 | 0.033 | 12.5 min |
-| searchlight, 5000 permutations | TDT (SVM per sphere): ~18 days projected; engine (ridge): 9.5 min | | |
+> `c2f` v7 (engine `mvpa_st_predictive_model`) is being validated; until it is installed
+> the template is v6.2, which uses CanlabCore's `predict()` with folds that are not
+> grouped by subject. This section describes v7.
 
-The fold split moved the AUC more (0.58-0.64) than the pipeline or C did, hence repeated
-CV by default; the Gram core (v9.1) then made the engine as fast as TDT's kernel. The TDT
-script is LEGACY from 2026-12: kept for reproducing earlier analyses (DISCOVERIE, CFS),
-not developed further. Its scaling sees the test subjects, it has no class weights, one
-split and no weight-map inference.
+- **Question.** Does a brain pattern predict a trial-wise outcome (e.g. a pain rating)
+  from single-trial images, and does it do so **within** subjects (trial to trial),
+  **between** subjects (subject means), or both? The model is trained on all trials, so
+  the two are reported separately.
+- **Cross-validation.** `nfolds_mvpa_reg_st` (10) folds over subjects, all trials of a
+  subject in one fold, stratified on group when the object has one; inner folds (4)
+  rebuilt from the training subjects.
+- **Model and tuning.** Lasso-PCR (`algorithm_mvpa_reg_st = 'lassopcr'`, tuned path step)
+  or PCR (tuned number of components), computed from one trial-by-trial Gram matrix,
+  identical to CanlabCore's `fit_lassopcr`/`fit_pcr`. These are the only two: the other
+  `@predictive_model` regressors predicted no better, were 40–200× slower, and the
+  fitrlinear-based ones are not reproducible ([benchmark](VALIDATION.md#single-trial-regression)).
+  Trial-level nuisance variables
+  (`covariates_mvpa_reg_st`, e.g. the stimulus level) are partialled out inside each
+  fold, so the model predicts the outcome beyond them.
+- **Is it better than chance?** r overall, mean within-subject r (Fisher z, t-test across
+  subjects) and r of subject means, each with its own permutation null: trials shuffled
+  within subjects (within), subject means shuffled (between), both (overall).
+- **Which voxels?** `c2f` itself: subject bootstrap of the all-trial model, `'auto'`
+  stability selection, source reconstruction.
+- **Searchlight.** None.
+- **Key options.** `algorithm_mvpa_reg_st`, `nfolds_mvpa_reg_st`, `covariates_mvpa_reg_st`,
+  `doperm_mvpa_reg_st`, `dobootstrap_mvpa_reg_st`, `maskname_mvpa_reg_st`.
 
-**Reference run**, proj_eBPT_Yoni model_1 (2026-12-22, v9.2; GM mask, 62,664 voxels, raw,
-`'auto'`, 10 repeats, 5000 permutations; 22 min): AUC 0.651 (DeLong CI 0.560-0.742),
-permutation p = 0.0028, balanced accuracy 61.1% (sensitivity 84.1, specificity 38.0);
-the training subjects were separable, C tuned in 2 of 50 folds. Searchlight: TFCE FWE
-350 voxels (6 clusters, max AUC 0.76), TFCE FDR 6,795. `c2b` bootstrap (7 min): 0.6% of
-voxels at the p floor, none at FDR q < .05.
+### Reading the bootstrap and stability maps
+
+The bootstrap FDR map is the primary weight-map inference in every `c` script above.
+Stability selection asks something stricter: is the voxel among the top k |weights| in
+at least π of the resamples? With the defaults (π = 0.9, target false selections
+E(V) = 1, k derived from both by the Meinshausen-Bühlmann bound) it allows about one
+false voxel, a familywise-type criterion, where FDR allows 5% of the selected voxels. A
+dense model spreads its weight over thousands of voxels, so expect far fewer stable than
+FDR voxels.
+
+Stability selection earns its place when the bootstrap **collapses**: strongly
+regularised models give near-identical weights on every resample, nearly every voxel
+sits at the p floor `2/(nboot+1)`, and FDR cannot rank them while |w| ranks still can.
+Hence `'auto'`: it runs only when more than half the voxels are at the floor, and the
+report says which case applies. Raise `stab_EV_*` for a more liberal map and report the
+printed E(V) with it; the bound assumes subsampling at n/2 and these resamples are drawn
+with replacement, so read E(V) as an order of magnitude.
+
+Do not leave `stab_k_*` at CanlabCore's class default (k = 2000 or 10% of voxels,
+π = 0.6): at brain scale that bounds E(V) in the hundreds or thousands, i.e. controls
+nothing.
+
+
+## TFCE
+
+`doTFCE` in `prep_3a` runs classic threshold-free cluster enhancement (Smith & Nichols
+2009) through LaBGAScore's `group_tfce_from_subject_maps`: a sign-flip null for
+`'onesample'`, label exchange for `'twosample'`, and permutation of the residuals with
+the predictor held fixed for `'regression'` (a custom design with an empty
+`DAT.BETWEENPERSON.group`, once per non-nuisance column, all other columns as
+covariates; `c2a` reports each in turn). Nuisance covariates are handled by
+Freedman-Lane, and a group design with `nuisance_covs` is tested on the
+covariate-adjusted t. The SVM searchlights use the same `tfce_volume` (H 2, E 0.5,
+26-connectivity) on their own statistic maps.
+
+- **Sign.** Two-sided TFCE is signed by the observed t: `prep_3a`/`c2a` draw positive
+  and negative effects in two colour scales and split the region tables accordingly.
+- **Reporting.** `prep_3a` saves an FDR- and an FWE-thresholded TFCE object; `c2a`
+  reports one, chosen with `tfce_correction` (`'fwe'` default, at `p_threshold_fwe`).
+  `cons2tfce` restricts TFCE to a subset of contrasts; the permutation null dominates
+  `prep_3a`'s runtime.
+- **Do not put an extent threshold on TFCE.** `k_threshold_tfce` defaults to 0 and is
+  separate from `k_threshold_glm`: TFCE already integrates cluster extent, so a `k` on
+  top corrects twice and can empty a map.
+- **Nuisance covariates must be declared.** `nuisance_covs = {}` is the default; left
+  unset, the TFCE runs with **no covariates**, although the voxelwise GLM still adjusts
+  for them. `tfce_info.nuisance_rank` in the saved results is 0 when nothing was
+  controlled for.
+- **Rerun results produced before the 2026 LaBGAScore TFCE overhaul**, and group designs
+  with `nuisance_covs` run before 2026-12-16: see [`VALIDATION.md`](VALIDATION.md#tfce)
+  for what was wrong.
+
 
 ## Site harmonisation with ComBat
 
@@ -510,11 +432,11 @@ Always copied in alongside Group 1: `prep_2_load_image_data_and_save.m`, `prep_3
 | ------------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prep_2_load_image_data_and_save.m`                  | `prep_`        | Loads first-level beta/con images per`DAT.conditions`/wildcards into `fmri_data_st` objects, runs QC and z-scoring, saves `data_objects*.mat`, publishes an HTML report.                                                                                                                                                                             | `dofullplot`, `omit_histograms`, `dozipimages`, `maskname_brain`, `subjs2exclude_data`                                                                                                                                                                                                                                                                                                                                                  |
 | `prep_3_calc_univariate_contrast_maps_and_save.m`    | `prep_`        | Computes`DATA_OBJ_CON*` from `prep_2`'s condition objects per `DAT.contrasts`, l2norm-rescales, QC, saves `contrast_data_objects.mat`.                                                                                                                                                                                                             | (shares the`prep_2` section above)                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `prep_3a_run_second_level_regression_and_save.m`     | `prep_`        | Group-level regression per condition/contrast: voxelwise (`regress()`, optionally robust/TFCE — see the TFCE note below) or parcelwise (`robfit_parcelwise()`, atlas-defined parcels). Optional Bayes Factor conversion, ROI-average extraction, neurotransmitter-map similarity, and MVPA regression of covariates from between-subject brain data.                             | `maskname_glm`, `atlasname_glm`/`atlas_granularity`, `myscaling_glm`, `design_matrix_type`, `dorobust`, `dorobfit_parcelwise` (+ `csf_wm_covs`, `remove_outliers`), `doBayes`, `doTFCE` (+ perm/sidedness/tail), `doroi_analysis` (+ `roi_names`/`roi_modelname`/`roi_set_name`), `doneurotransmitter_maps`, `domvpa_reg_cov` (+ algorithm/holdout/folds), **`mvpa_engine`** (`tuned_nested` **default** since 2026-10-05, was `legacy` — the inner-CV design, which dominates the result), **`domask_mvpa_reg_cov`** (default true; MVPA must mask the FEATURES, unlike the univariate path), **`tuned_seed_mvpa_reg_cov`** (inner-fold seed, separate from `cv_seed_mvpa_reg_cov` which seeds the outer partition; both now fixed integers, not `[]`), `grid_mvpa_reg_cov`/`inner_k_mvpa_reg_cov`, `cv_strata_mvpa_reg_cov` (**required** by `tuned_nested`), `nboot_mvpa_reg_cov`/`nstab_mvpa_reg_cov` (`predictive_model` only). All seventeen are in `a2` as a coupled recommended SET — see [above](#mvpa-on-a-covariate-engines-masking-and-pattern-inference)                                                       |
+| `prep_3a_run_second_level_regression_and_save.m`     | `prep_`        | Group-level regression per condition/contrast: voxelwise (`regress()`, optionally robust/TFCE — see the TFCE note below) or parcelwise (`robfit_parcelwise()`, atlas-defined parcels). Optional Bayes Factor conversion, ROI-average extraction, neurotransmitter-map similarity, and MVPA regression of covariates from between-subject brain data.                             | `maskname_glm`, `atlasname_glm`/`atlas_granularity`, `myscaling_glm`, `design_matrix_type`, `dorobust`, `dorobfit_parcelwise` (+ `csf_wm_covs`, `remove_outliers`), `doBayes`, `doTFCE` (+ perm/sidedness/tail), `doroi_analysis` (+ `roi_names`/`roi_modelname`/`roi_set_name`), `doneurotransmitter_maps`, `domvpa_reg_cov` (+ algorithm/holdout/folds), **`mvpa_engine`** (`tuned_nested` **default** since 2026-10-05, was `legacy` — the inner-CV design, which dominates the result), **`domask_mvpa_reg_cov`** (default true; MVPA must mask the FEATURES, unlike the univariate path), **`tuned_seed_mvpa_reg_cov`** (inner-fold seed, separate from `cv_seed_mvpa_reg_cov` which seeds the outer partition; both now fixed integers, not `[]`), `grid_mvpa_reg_cov`/`inner_k_mvpa_reg_cov`, `cv_strata_mvpa_reg_cov` (**required** by `tuned_nested`), `nboot_mvpa_reg_cov`/`nstab_mvpa_reg_cov` (`predictive_model` only). A coupled recommended SET — see [MVPA on a covariate](#mvpa-on-a-covariate-prep_3a--c2a)                                                       |
 | `c2a_second_level_regression.m`                      | lettered (`c`) | Displays/thresholds`prep_3a` results (FDR-q via CanlabCore's `FDR.m`, i.e. plain Benjamini-Hochberg; uncorrected-p, extent, Bayes Factor thresholds). Also carries the PATTERN INFERENCE for MVPA-on-covariates — bootstrap and stability selection — which lives here rather than in `prep_3a` because it is only worth paying for once `prep_3a`'s permutation test says the model beats chance. Since v8.6 (2026-12-03) its region objects, region tables and TFCE thresholded images go to their own `c2a_regions_<prep_3a results file>.mat`, and the MVPA bootstrap to `c2a_mvpa_bootstrap_<...>.mat`; before, both were appended to `prep_3a`'s files and lost on any later `prep_3a` run.                                                                                                                                                                                       | `save_figures_glm`, `q_threshold_glm`, `p_threshold_glm`, `k_threshold_glm`, `BF_threshold_glm`, `dobootstrap_mvpa_reg_cov` (+ boot_n/parallel/cons2boot), **`dostabilityselection_mvpa_reg_cov`** (`'auto'` default, v9.2: only when the bootstrap collapses; `true`/`false`), `q_threshold_mvpa_reg_cov`, `k_threshold_mvpa_reg_cov`, **`mvpa_engine`** (EXCLUSIVE — selects which bootstrap runs, never both; must MATCH the engine `prep_3a` ran. `tuned_nested` (the default since 2026-10-05) and `predictive_model` share one path: both bootstrap the `@predictive_model` object `prep_3a` saved on `mvpa_stats.pm`, which for `tuned_nested` is the full-data refit at the modal tuned hyperparameter — no refit, no hyperparameter guessing. `legacy` instead re-runs `predict()` at its own default shrinkage, unregularised PCR for `cv_lassopcr`, so it is not the way to bootstrap a tuned fit; a tuned result with no `.pm` now errors rather than being quietly rebuilt with `estimateparam`), **`nstab_mvpa_reg_cov`** (bootstrap columns used; empty or ≤ 0 = all), **`stab_threshold_mvpa_reg_cov`** (0.9, must exceed 0.5), **`stab_EV_mvpa_reg_cov`** (false-selection budget), **`stab_k_mvpa_reg_cov`** (leave EMPTY to derive k from the Meinshausen-Buhlmann bound — the class default of 2000 controls nothing at brain scale)                                                                                                                                                                                                                 |
-| `prep_3c_run_SVMs_on_contrasts_masked.m`             | `prep_`        | Within-subject linear SVM per contrast (masked; one image per subject per condition). Default engine `predictive_model` since v9.0: subject-grouped folds stratified on `DAT.BETWEENPERSON.group`, nested C tuning, forced-choice accuracy with binomial CI, permutation test of the whole procedure; saves the full-data model for `c2`. Legacy engines `oofmridataobj`/`predict` kept to reproduce older results. See [below](#within-subject-svm-engine-inference-and-benchmark). | `ml_method_svm` (`predictive_model` default), `tune_C_svm`, `inner_k_svm`, `nfolds_svm`, `repeat_folds_svm`, `cv_seed_svm`, `nperm_svm`, `parallelstr_svm`, `maskname_svm`, `myscaling_svm`, `dosavesvmstats`; legacy engines only: `holdout_set_method_svm`/`holdout_set_type_svm`, `dobootstrap_svm` (+ boot_n/cons2boot), `dostabilityselection_svm` (+ boot_n_ss/cons2ss/k_ss/threshold_ss; legacy engines only for `true`, v9.2); both engines: `dosearchlight_svm` (+ `searchlight_radius_svm`, `cons2searchlight_svm`; `searchlight_alpha_svm` for `predictive_model`, v9.1) |
+| `prep_3c_run_SVMs_on_contrasts_masked.m`             | `prep_`        | Within-subject linear SVM per contrast (masked; one image per subject per condition). Default engine `predictive_model` since v9.0: subject-grouped folds stratified on `DAT.BETWEENPERSON.group`, nested C tuning, forced-choice accuracy with binomial CI, permutation test of the whole procedure; saves the full-data model for `c2`. Legacy engines `oofmridataobj`/`predict` kept to reproduce older results. See [Within-person SVM](#within-person-svm-prep_3c--c2). | `ml_method_svm` (`predictive_model` default), `tune_C_svm`, `inner_k_svm`, `nfolds_svm`, `repeat_folds_svm`, `cv_seed_svm`, `nperm_svm`, `parallelstr_svm`, `maskname_svm`, `myscaling_svm`, `dosavesvmstats`; legacy engines only: `holdout_set_method_svm`/`holdout_set_type_svm`, `dobootstrap_svm` (+ boot_n/cons2boot), `dostabilityselection_svm` (+ boot_n_ss/cons2ss/k_ss/threshold_ss; legacy engines only for `true`, v9.2); both engines: `dosearchlight_svm` (+ `searchlight_radius_svm`, `cons2searchlight_svm`; `searchlight_alpha_svm` for `predictive_model`, v9.1) |
 | `c2_SVM_contrasts_masked.m`                          | lettered (`c`) | Reports `prep_3c` results: forced choice, two-choice ROC, cross-classification across contrasts. For the `predictive_model` engine also the weight-map inference: bootstrap of the saved full-data model with whole subjects resampled, and stability selection from the bootstrap weights, saved to `c2_svm_bootstrap_<prep_3c results file>.mat`; searchlight forced choice at TFCE and voxel-level FWE .05 (v9.1), regions saved to `c2_svm_searchlight_regions_<prep_3c results file>.mat`. Atlas-based region labels; uses `LaBGAScore_atlas_binary_mask_from_atlas.m`-generated masks when a custom atlas is specified. | `save_figures_svm`, `q_threshold_svm`, `p_threshold_svm`, `k_threshold_svm`, `atlasname_svm`, `dobootstrap_svm` (+ `boot_n_svm`, `cons2boot_svm`, `boot_seed_svm`), `dostabilityselection_svm` (`'auto'` default, v9.2: only when the bootstrap collapses; + `stab_threshold_svm`, `stab_EV_svm`, `stab_k_svm`), `dosearchlight_svm` (+ `cons2searchlight_svm`) |
-| `prep_3d_run_SVM_betweenperson_contrasts.m`          | `prep_`        | Between-person linear SVM: two groups from `DAT.BETWEENPERSON`, one contrast or condition image per subject (v9.0, replaces the retired `prep_3e`). Stratified, repeated folds; C `'auto'`; class weighting; AUC with DeLong CI; permutation test of the whole procedure; optional in-fold nuisance residualisation, site-defined folds and ridge searchlight; saves the all-subject model for `c2b`. See [Between-person SVM](#between-person-svm-engine-nuisance-variables-and-benchmark). | `*_svm_between` options |
+| `prep_3d_run_SVM_betweenperson_contrasts.m`          | `prep_`        | Between-person linear SVM: two groups from `DAT.BETWEENPERSON`, one contrast or condition image per subject (v9.0, replaces the retired `prep_3e`). Stratified, repeated folds; C `'auto'`; class weighting; AUC with DeLong CI; permutation test of the whole procedure; optional in-fold nuisance residualisation, site-defined folds and ridge searchlight; saves the all-subject model for `c2b`. See [Between-person SVM](#between-person-svm-prep_3d--c2b). | `*_svm_between` options |
 | `c2b_SVM_betweenperson_contrasts.m`                  | lettered (`c`) | Reports `prep_3d` results and carries its pattern inference: subject bootstrap of the all-subject model, `'auto'` stability selection, FDR / uncorrected maps, searchlight TFCE / FWE maps with region tables. | `dobootstrap_svm_between`, `boot_n_svm_between`, `dostabilityselection_svm_between`, `q_/p_/k_threshold_svm_between`, `tfce_correction_svm_between` |
 | `prep_3f_create_fmri_data_single_trial_object.m`     | `prep_`        | Builds a single-trial`fmri_data_st` object from single-trial con images produced by `LaBGAScore_firstlevel_s2_fit_model.m`, attaching per-trial ratings and VIF-based outlier flags.                                                                                                                                                                   | `cons2exclude_dat_st`, `behav_outcome_dat_st`, `subj_identifier_dat_st`, `cond_identifier_dat_st`, `group_identifier_dat_st` (optional), `vif_threshold_dat_st`                                                                                                                                                                                                                                                                       |
 | `prep_3g_create_fmri_data_runwise_contrast_object.m` | `prep_`        | Builds an`fmri_data_st` object of runwise contrasts from condition betas, attaching runwise phenotype metadata read from a CSV in the BIDS subdataset.                                                                                                                                                                                                   | `phenofile_dat_rw`, `cons2include_dat_rw`, `behav_outcome_dat_rw`, `subj_identifier_dat_rw`, `run_included_dat_rw`, `group_identifier_dat_rw` (optional)                                                                                                                                                                                                                                                                              |
@@ -525,7 +447,7 @@ Always copied in alongside Group 1: `prep_2_load_image_data_and_save.m`, `prep_3
 | `prep_4_apply_signatures_and_save.m`                 | `prep_`        | Applies selected CANlab signature patterns (e.g. NPS, SIIPS1) to conditions and contrasts via`apply_all_signatures`, saving results into `DAT.SIG_conditions`/`DAT.SIG_contrasts`; computes NPS subregion responses when `nps`/`'all'` is among the selected signatures. Appends to `image_names_and_setup.mat` (`git annex unannex` first). | `myscaling_sigs`, `similarity_metric_sigs`, `keyword_sigs`                                                                                                                                                                                                                                                                                                                                                                                  |
 | `d_signature_responses_generic.m`                    | lettered (`d`) | Plots and tests significance of signature responses from`prep_4_`, for individual signatures or groups, via `plugin_signature_condition_contrast_plot`.                                                                                                                                                                                                | `signatures_to_plot` (shared with `d10`)                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `d10_signature_riverplots.m`                         | lettered (`d`) | Cosine-similarity riverplots of signature responses vs. conditions/contrasts. Unlike`d_signature_responses_generic.m`, only works on signature *groups* as defined by `load_image_set`, not individual signatures.                                                                                                                                   | `signatures_to_plot` (shared with `d`)                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `h_signature_responses_group_diff.m`                 | lettered (`h`) | Two-sample t-test per contrast on signature responses (one figure per contrast, loops over signatures), optionally repeated adjusted for covariates named in `adjust_for_covs`. Corrects across the signature family with the methods listed in `corrections_i_want` (**BH, Storey and `adaptiveFDR` by default** since 2026-10-02, matching the correction set `prep_3a` writes into its ROI table; `BKY` and the FWER `holmSidak` are opt-in), and writes a summary table — per-signature means, difference, t, Cohen's d, every requested correction, and **`pi0_unadj`/`storey_reliable_unadj`** so the Storey column can be judged from the `.csv` alone — to `.csv` and `.mat`, plus violin panels of the unadjusted and adjusted responses. **Also contains a live NPS-subregion decomposition section**, gated on `do_nps_subregions` (default **false**): the decomposition is only warranted when NPS is significant *unadjusted* in the first pass, so it belongs in a second run of this same script — conventionally a study copy named `<prefix>_s9a_h1_NPS_decomposition` — with `subsets_i_want = {'NPSpos','NPSneg'}`, `sig_results_tag = '_NPSdecomp'` and the flag set true. When it is skipped the script prints NPS's unadjusted p, says whether the decomposition is warranted, and lists those three settings. (An earlier version of this row said the subregion code was "commented out" — it is not, and four commented-out drafts that made it look that way were deleted on 2026-10-02.) Group membership from`DAT.BETWEENPERSON.group` or the condition/contrast-specific fields set in `prep_1b_prep_behavioral_data.m`. Requires `prep_1b` to have been run with a real group variable.      | Reuses`keyword_sigs`/`myscaling_sigs`/`similarity_metric_sigs` from the `prep_4` section — no dedicated section (see [above](#a2_set_default_optionsm-and-the-capitalization-convention))                                                                                                                                                                                                                                                 |
+| `h_signature_responses_group_diff.m`                 | lettered (`h`) | Two-sample t-test per contrast on signature responses (one figure per contrast, loops over signatures), optionally repeated adjusted for covariates named in `adjust_for_covs`. Corrects across the signature family with the methods listed in `corrections_i_want` (**BH, Storey and `adaptiveFDR` by default** since 2026-10-02, matching the correction set `prep_3a` writes into its ROI table; `BKY` and the FWER `holmSidak` are opt-in), and writes a summary table — per-signature means, difference, t, Cohen's d, every requested correction, and **`pi0_unadj`/`storey_reliable_unadj`** so the Storey column can be judged from the `.csv` alone — to `.csv` and `.mat`, plus violin panels of the unadjusted and adjusted responses. **Also contains a live NPS-subregion decomposition section**, gated on `do_nps_subregions` (default **false**): the decomposition is only warranted when NPS is significant *unadjusted* in the first pass, so it belongs in a second run of this same script — conventionally a study copy named `<prefix>_s9a_h1_NPS_decomposition` — with `subsets_i_want = {'NPSpos','NPSneg'}`, `sig_results_tag = '_NPSdecomp'` and the flag set true. When it is skipped the script prints NPS's unadjusted p, says whether the decomposition is warranted, and lists those three settings. Group membership from`DAT.BETWEENPERSON.group` or the condition/contrast-specific fields set in `prep_1b_prep_behavioral_data.m`. Requires `prep_1b` to have been run with a real group variable.      | Reuses`keyword_sigs`/`myscaling_sigs`/`similarity_metric_sigs` from the `prep_4` section — no dedicated section (see [above](#a2_set_default_optionsm-and-the-capitalization-convention))                                                                                                                                                                                                                                                 |
 | `e1_corr_patterns.m`                                 | lettered (`e`) | Pairwise searchlight correlation maps between all condition or contrast images, optionally masked/restricted to an atlas, via `plugin_searchlight_correlation`. `corr_level_corr = 'group'` (default) correlates the group-mean images (descriptive, thresholded on r); `'within'` correlates within each subject and tests the Fisher-z maps across subjects (FDR). Since v1.3; earlier versions called CanlabCore's `searchlight_correlation()`, which used subject 1's images only. Independent of `prep_4`/signatures. | `r_threshold_corr`, `corr_type`, `corr_level_corr`, `searchlight_radius_corr`, `q_threshold_corr` |
 
 ## What you need on the MATLAB path
@@ -594,9 +516,9 @@ One point from that guide matters directly here: the `con_000N` numbering that `
 ## Dependency and provenance documentation
 
 [`DEPENDENCIES.md`](DEPENDENCIES.md) documents what each script calls and which repository
-each of those lives in. It covers the **21 scripts listed above** (4 Group 1 + 17
-Group 2) plus the six `mvpa_reg_cov_*` helpers they call, so 27 files in all — the
-set LaBGAS actively uses and maintains — not the ~113 scripts in this
+each of those lives in. It covers the **23 scripts listed above** (4 Group 1 + 19
+Group 2) plus the helpers they call (`mvpa_reg_cov_*`, `svm_*`, two `plugin_*`), 42 files in
+all — the set LaBGAS actively uses and maintains — not the ~113 scripts in this
 folder, the rest of which are generic CANlab machinery LaBGAS does not document.
 
 That file, along with `dependencies.tsv` and `dependencies.yml`, is **generated** by
@@ -639,68 +561,3 @@ for the full guide.
 ## Out of scope
 
 This README documents only the 4 Group 1 + 19 Group 2 scripts listed above. The rest of `core_scripts_to_run_without_modifying/` and `b_copy_to_local_scripts_dir_and_modify/` — including the `z_batch_publish_*` orchestration scripts, all `plugin_*` internal helpers, and the many other `b1`/`c3`–`c5`/`d1`–`d15` (except `d10`)/`f2`/`g2`/`h1`–`h3`/`j1`/`k1`–`k2` scripts — is generic CANlab machinery LaBGAS does not currently document here. See `list_of_scripts_and_workflow.m` for the full menu and `a0_begin_here_readme.m` for the generic template's own walkthrough.
-
----
-
-## A note on TFCE
-
-`doTFCE` in `prep_3a_run_second_level_regression_and_save.m` runs **classic
-threshold-free cluster enhancement** (Smith & Nichols 2009) through LaBGAScore's
-`group_tfce_from_subject_maps`, with a sign-flip permutation null for
-`'onesample'`, a label-exchange null for `'twosample'`, and a permutation of the
-residuals with the predictor held fixed for `'regression'`. `prep_3a` v9.7 uses
-`'regression'` for a custom design with an empty `DAT.BETWEENPERSON.group`, once per
-non-nuisance column with all other columns as covariates (continuous or binary, so a
-multi-group design dummy-coded against a reference gets one TFCE map per group;
-`tfce_regression_stats_results{c}` is then a struct array, reported in turn by `c2a`
-v8.9). Nuisance covariates, when supplied, are handled by Freedman-Lane. **A group
-design with `nuisance_covs` is tested by the covariate-adjusted OLS t since
-2026-12-16** (LaBGAScore's `group_tfce_from_subject_maps` runs `'twosample'` with
-covariates as `'regression'`); before, its TFCE map was the unadjusted two-sample t,
-so such results need a rerun. The
-`'regression'` null was calibrated on simulated data: 5.0% rejections with no
-covariate (200 datasets), 4.8% with a covariate correlated .5 with the predictor
-(800), 100% for a true slope of .5 (200); details in the function header.
-
-The searchlight of `prep_3c_run_SVMs_on_contrasts_masked.m` (v9.1,
-`svm_contrasts_searchlight`) uses the same `tfce_volume` (H 2, E 0.5, 26-connectivity,
-one-sided positive) on the t map of held-out predictions, with a sign-flip null; see
-[Within-subject SVM](#within-subject-svm-engine-inference-and-benchmark). The legacy
-path used classic TFCE via CanlabCore's `searchlight_disti_Lukas`.
-
-**Sign.** A two-sided TFCE is `max(TFCE(+t), TFCE(-t))`, always >= 0. Since
-2026-12-17 `group_tfce_from_subject_maps` returns the display map `tfce_dat` signed by
-the observed t (positive = higher group code higher for `'twosample'`), so `prep_3a`
-v9.8 and `c2a` v9.0 draw TFCE in two colour scales (positive dark red -> yellow,
-negative dark blue -> cyan, as `LaBGAScore_brain_figure`) and split the region tables
-into positive and negative effects. `c2a` v9.0 signs older results from the GLM t-map
-of the same regressor. Before, every TFCE cluster was listed as positive.
-
-**Reporting.** `prep_3a` computes TFCE and saves both an FDR- and an FWE-thresholded
-object; `c2a` reports one of them, chosen with `tfce_correction` (`'fwe'` by default,
-thresholded at `p_threshold_fwe`), and only the reported one gets montages and region
-tables. `cons2tfce` restricts the computation to a subset of contrasts — worth using, since
-the permutation null dominates `prep_3a`'s runtime.
-
-**Do not put an extent threshold on TFCE.** `k_threshold_tfce` defaults to 0 and is
-deliberately separate from `k_threshold_glm`: TFCE already integrates cluster extent into
-the statistic, so a `k` on top of a voxelwise FWE correction corrects twice. In one
-real analysis `k >= 50` removed every one of the 42 surviving voxels and reported an empty
-map. Cluster-size distributions from TFCE tend to be strongly bimodal — in another, four
-clusters held 91.5% of surviving voxels and the fifth was 29 voxels — so an extent
-threshold buys almost nothing and can cost everything.
-
-**Nuisance covariates must be declared.** `a2_set_default_options` defines `nuisance_covs = {}`,
-so the default state is *unset*. `prep_3a` passes `X(:,wh_nuisance)` to the
-permutation test only when `nuisance_covs` is set; leaving it unset silently runs the TFCE
-with **no covariates at all**, even though the voxelwise GLM still adjusts for them, and
-even though the report may look fine. Check `tfce_info.nuisance_rank` in the saved results:
-it is the rank of the nuisance model, and **0 means nothing was controlled for**.
-
-**Results produced before the 2026 LaBGAScore TFCE overhaul should be re-run.**
-That work found the TFCE stack calling pTFCE — a different algorithm — with
-mismatched arguments, and repaired both permutation schemes. The two-sample
-null had been effectively degenerate (permuting the residuals and the group
-labels by the same index changes nothing), and one-sample with covariates could
-never reject, because the intercept sat in the nuisance design and
-Freedman-Lane returned the effect of interest to every permuted dataset.
