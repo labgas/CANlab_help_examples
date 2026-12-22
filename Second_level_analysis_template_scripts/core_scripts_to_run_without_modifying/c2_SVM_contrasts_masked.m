@@ -43,6 +43,15 @@
 %
 % * k_threshold_svm             extent threshold for both corrected and uncorrected display items
 %
+% * tfce_correction_svm         'fwe' (default) or 'fdr': which correction of the
+%                               searchlight TFCE map to report (montage and table),
+%                               as c2a's tfce_correction; predictive_model engine.
+%                               FWE is primary; FDR uses the per-voxel TFCE
+%                               permutation p (prep_3c v9.3 on) at q_threshold_svm.
+%                               The voxel max-statistic FWE map and an uncorrected
+%                               TFCE p < .05 montage (context, no table) are shown
+%                               either way.
+%
 % * dobootstrap_svm, boot_n_svm   bootstrap the SVM weights (predictive_model 
 %                                 engine: HERE, on the model prep_3c saved, with
 %                                 whole subjects resampled; legacy engines: in prep_3c)
@@ -127,9 +136,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2_SVM_contrasts_masked.m         v9.2
+% c2_SVM_contrasts_masked.m         v9.3
 %
-% last modified: 2026/12/20
+% last modified: 2026/12/21
 %
 % v9.0  Reads prep_3c v9.0's default engine, ml_method_svm = 'predictive_model':
 %       forced-choice accuracy with CI and permutation p per contrast; two-choice
@@ -157,6 +166,11 @@
 %       floor); true/false force it on/off. The decision is printed. Defaults
 %       pi = 0.9, E(V) = 1 kept and documented (READING THE BOOTSTRAP AND
 %       STABILITY MAPS).
+%
+% v9.3  tfce_correction_svm ('fwe' default / 'fdr') for the predictive_model
+%       searchlight's TFCE map, as c2a; TFCE FDR and uncorrected counts printed
+%       and an uncorrected TFCE context montage (prep_3c v9.3 results; older
+%       results fall back to FWE with a note).
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -226,6 +240,7 @@ results_suffix = '';        % suffix added to .mat file with saved results
 % q_threshold_svm = .x;
 % p_threshold_svm = .yyy;
 % k_threshold_svm = zz;
+% tfce_correction_svm = 'fwe'/'fdr';           % predictive_model searchlight
 % atlasname_svm = 'atlasname' or which('atlasname') - see above
 
 % GET SCALING OPTION
@@ -472,6 +487,8 @@ if dosearchlight_svm
     region_objs_sl_fwe = cell(1,kc);     % predictive_model engine (v9.1)
     region_tables_sl_fwe = cell(1,kc);
     if ~exist('cons2searchlight_svm', 'var'), cons2searchlight_svm = []; end
+    if ~exist('tfce_correction_svm', 'var') || isempty(tfce_correction_svm), tfce_correction_svm = 'fwe'; end
+    if ~any(strcmpi(tfce_correction_svm, {'fwe', 'fdr'})), error('tfce_correction_svm must be ''fwe'' or ''fdr''.'); end
     
 end
 
@@ -530,8 +547,7 @@ for c = 1:kc
         end
         fprintf('Single interval: balanced accuracy %.1f%% (sensitivity %.1f, specificity %.1f), AUC %.3f; d_within %.2f\n', ...
             m.bal_acc, m.sens, m.spec, m.auc, m.d_within);
-        fprintf('C: %s; training accuracy at C = 1: %.1f%%\n\n', ...
-            local_ifelse_c2(R_c.options.tune, sprintf('tuned, C_best = %.3g', R_c.C_best), 'fixed at 1'), R_c.separability.train_acc);
+        fprintf('C: %s; training accuracy at C = 1: %.1f%%\n\n', local_C_summary_svm(R_c), R_c.separability.train_acc);
         
         if dobootstrap_svm && (isempty(cons2boot_svm) || ismember(c, cons2boot_svm))
             
@@ -852,29 +868,46 @@ for c = 1:kc
             fprintf('; permutation null mean %.1f%%\n', sl.null_mean_acc);
             fprintf('Voxels at FWE p < .05: TFCE %d, accuracy max-statistic %d (null max accuracy, 95th percentile %.1f%%)\n', ...
                 sum(sl.tfce_p_fwe < .05), sum(sl.acc_p_fwe < .05), prctile(sl.null_max_acc, 95));
+            has_tfce_fdr = isfield(sl, 'tfce_q_fdr');          % prep_3c v9.3 searchlights on
+            if has_tfce_fdr
+                fprintf('TFCE, secondary: FDR q < %g %d voxels, uncorrected p < .05 %d voxels\n', q_threshold_svm, sum(sl.tfce_q_fdr < q_threshold_svm), sum(sl.tfce_p_unc < .05));
+            end
             
-            % Two FWE maps of forced choice (%): TFCE (sensitive, but its clusters
-            % spread across the brain when the effect is widespread) and the voxel-
-            % level accuracy max-statistic (fewer voxels, localising).
-            slmaps = {'TFCE', sl.tfce_p_fwe, 'tfce'; 'voxel max-statistic', sl.acc_p_fwe, 'maxstat'};
+            % Maps of forced choice (%): {label, p, key, threshold, region table, tag}.
+            % TFCE FWE (primary, default) or TFCE FDR (tfce_correction_svm = 'fdr'), as
+            % c2a's tfce_correction; then the voxel-level accuracy max-statistic FWE
+            % (fewer voxels, localising); then uncorrected TFCE p < .05 for context only,
+            % without a table (as c2a's dotables_tfce_unc = false).
+            if strcmpi(tfce_correction_svm, 'fdr') && has_tfce_fdr
+                slmaps = {sprintf('TFCE FDR q < %g', q_threshold_svm), sl.tfce_q_fdr, 'tfce_fdr', q_threshold_svm, true, 'tfce_FDR'};
+            else
+                if strcmpi(tfce_correction_svm, 'fdr')
+                    fprintf('tfce_correction_svm = ''fdr'', but these searchlight results predate TFCE FDR (prep_3c < v9.3): TFCE FWE reported.\n');
+                end
+                slmaps = {'TFCE FWE p < .05', sl.tfce_p_fwe, 'tfce', .05, true, 'tfce_FWE'};
+            end
+            slmaps(end+1, :) = {'voxel max-statistic FWE p < .05', sl.acc_p_fwe, 'maxstat', .05, true, 'maxstat_FWE'};   %#ok<AGROW>
+            if has_tfce_fdr
+                slmaps(end+1, :) = {'TFCE uncorrected p < .05 (context only)', sl.tfce_p_unc, 'tfce_unc', .05, false, 'tfce_unc'};   %#ok<AGROW>
+            end
             
             for m = 1:size(slmaps, 1)
                 
-                si = sl.acc_obj; si.p = slmaps{m, 2}; si.sig = slmaps{m, 2} < .05;
-                si = threshold(si, .05, 'unc', 'k', k_threshold_svm, 'noverbose');
+                si = sl.acc_obj; si.p = slmaps{m, 2}; si.sig = slmaps{m, 2} < slmaps{m, 4};
+                si = threshold(si, slmaps{m, 4}, 'unc', 'k', k_threshold_svm, 'noverbose');
                 [~, fd] = evalc('fmri_data(si)'); fd.dat(~si.sig) = 0;    % values = forced choice (%); evalc: bit-rate chatter
                 r = region(fd, 'noverbose');
                 
                 if isempty(r) || ~any(fd.dat)
-                    fprintf('\nNo voxels at %s FWE p < .05, k = %d\n', slmaps{m, 1}, k_threshold_svm);
+                    fprintf('\nNo voxels at %s, k = %d\n', slmaps{m, 1}, k_threshold_svm);
                     continue
                 end
                 
-                fprintf('\nMONTAGE SEARCHLIGHT FORCED CHOICE (%%) AT %s FWE p < .05, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
+                fprintf('\nMONTAGE SEARCHLIGHT FORCED CHOICE (%%) AT %s, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
                 o2 = montage(r, 'colormap', 'maxcolor', [0.94 0.98 0.13], 'mincolor', [0.47 0.11 0.43], 'cmaprange', [50 max(sl.acc)]);
                 o2 = legend(o2);
-                o2 = title_montage(o2, 5, [analysisname ' searchlight forced choice, ' slmaps{m, 1} ' FWE .05 ' mask_string ' ' scaling_string]);
-                figtitle = sprintf('%s_%s_%s_FWE_searchlight_montage_%s_%s', analysisname, results_suffix, slmaps{m, 3}, mask_string, scaling_string);
+                o2 = title_montage(o2, 5, [analysisname ' searchlight forced choice, ' slmaps{m, 1} ' ' mask_string ' ' scaling_string]);
+                figtitle = sprintf('%s_%s_%s_searchlight_montage_%s_%s', analysisname, results_suffix, slmaps{m, 6}, mask_string, scaling_string);
                 set(gcf, 'Tag', figtitle); plugin_set_figure_size;
                 disableDefaultInteractivity(gca);
                 snapnow;
@@ -882,7 +915,8 @@ for c = 1:kc
                 clear o2 figtitle
                 drawnow nocallbacks;
                 
-                fprintf('\nTABLE SEARCHLIGHT FORCED CHOICE (%%) AT %s FWE p < .05, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
+                if ~slmaps{m, 5}, clear si fd r, continue, end   % context map: montage only
+                fprintf('\nTABLE SEARCHLIGHT FORCED CHOICE (%%) AT %s, k = %d, CONTRAST: %s, %s, SCALING: %s\n\n', upper(slmaps{m, 1}), k_threshold_svm, analysisname, mask_string, scaling_string);
                 r(cat(1, r.numVox) < k_threshold_svm) = [];
                 if ~isempty(r)
                     if exist('combined_atlas','var')
@@ -893,13 +927,12 @@ for c = 1:kc
                     % table()'s value column does not show the map's values here; add them
                     r_table.max_forced_choice = arrayfun(@(x) max(x.val), rpos(:));
                     disp(r_table(:, {'Region', 'Volume', 'max_forced_choice'}));
-                    region_objs_sl_fwe{c}.(slmaps{m, 3}) = rpos;
+                    region_objs_sl_fwe{c}.(slmaps{m, 3}) = rpos;     % keys tfce (FWE), tfce_fdr, maxstat
                     region_tables_sl_fwe{c}.(slmaps{m, 3}) = r_table;
                 end
                 clear si fd r rpos r_table
                 
             end
-            
             
         else
             fprintf('\nNo permutations (nperm_svm = 0): maps only, no inference.\n');
@@ -1299,4 +1332,19 @@ if ~(isscalar(x) && (islogical(x) || isnumeric(x)))
     error('dostabilityselection_svm must be ''auto'', true or false.');
 end
 m = local_ifelse_c2(logical(x), 'always', 'never');
+end
+
+
+function str = local_C_summary_svm(R)
+% one line on how C was set; tune 'auto' (engines since 2026-12-21) or true/false
+if isfield(R.options, 'tune_mode'), md = R.options.tune_mode;
+elseif R.options.tune, md = 'always'; else, md = 'never';
+end
+switch md
+    case 'never', str = 'fixed at 1';
+    case 'always', str = sprintf('tuned in every outer fold, C_best = %.3g', R.C_best);
+    otherwise
+        str = sprintf('''auto'': tuned in %d of %d outer folds (C = 1 where the training fold is separable), C_best = %.3g', ...
+            sum(R.tuned(:)), numel(R.tuned), R.C_best);
+end
 end

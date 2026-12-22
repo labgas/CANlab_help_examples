@@ -1,9 +1,9 @@
 # CANlab_help_examples (LaBGAS fork) — dependency overview
 
 > **Generated file — do not edit.** Regenerate with
-> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 35 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
+> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 42 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
-> Generated 2026-12-20 by MATLAB 2021a.
+> Generated 2026-12-22 by MATLAB 2021a.
 
 This document records which **external** functions each file calls and which
 repository those live in. Calls that resolve back into this repository, and
@@ -35,6 +35,7 @@ than guessed:
 | `a_set_up_paths_always_run_first` | Second_level_analysis_template_scripts | LaBGAScore | 2 | 0 |
 | `c2_SVM_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 14 | 3 |
 | `c2a_second_level_regression` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 21 | 3 |
+| `c2b_SVM_betweenperson_contrasts` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 8 | 3 |
 | `c2f_run_MVPA_regression_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 23 | 20 |
 | `c2g_run_multivariate_mediation_single_trial` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 13 | 5 |
 | `c2h_run_multivariate_mediation` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 8 | 1 |
@@ -57,22 +58,28 @@ than guessed:
 | `prep_3_calc_univariate_contrast_maps_and_save` | Second_level_analysis_template_scripts | CanlabCore, ComBatHarmonization, LaBGAScore | 6 | 0 |
 | `prep_3a_run_second_level_regression_and_save` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 36 | 4 |
 | `prep_3c_run_SVMs_on_contrasts_masked` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, ooFmriDataObjML | 22 | 5 |
+| `prep_3d_run_SVM_betweenperson_contrasts` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 6 | 1 |
 | `prep_3f_create_fmri_data_single_trial_object` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, canlab_single_trials | 4 | 2 |
 | `prep_3g_create_fmri_data_runwise_contrast_object` | Second_level_analysis_template_scripts | CanlabCore, canlab_single_trials | 2 | 1 |
 | `prep_4_apply_signatures_and_save` | Second_level_analysis_template_scripts | CanlabCore, MasksPrivate, Neuroimaging_Pattern_Masks | 3 | 0 |
+| `svm_betweenperson_get_data` | Second_level_analysis_template_scripts | CanlabCore | 5 | 2 |
+| `svm_betweenperson_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 4 | 2 |
+| `svm_betweenperson_searchlight` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 2 | 0 |
 | `svm_contrasts_benchmark` | Second_level_analysis_template_scripts | CanlabCore | 4 | 2 |
 | `svm_contrasts_benchmark_C` | Second_level_analysis_template_scripts | CanlabCore | 5 | 2 |
 | `svm_contrasts_cross_classify` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `svm_contrasts_get_data` | Second_level_analysis_template_scripts | CanlabCore | 4 | 1 |
 | `svm_contrasts_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 3 | 1 |
 | `svm_contrasts_searchlight` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 2 | 0 |
+| `svm_linear_path_gram` | Second_level_analysis_template_scripts | — | 0 | 0 |
+| `svm_residualize_map` | Second_level_analysis_template_scripts | — | 0 | 0 |
 
 ## Dependencies by repository
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 253 | 73 |
-| LaBGAScore | 35 | 15 |
+| CanlabCore | 281 | 73 |
+| LaBGAScore | 39 | 15 |
 | ooFmriDataObjML | 24 | 15 |
 | canlab_single_trials | 4 | 2 |
 | MediationToolbox | 3 | 2 |
@@ -152,6 +159,24 @@ No external dependencies.
 - `LaBGAScore_smart_parallel_pool_setup`
 - `plugin_set_figure_size`
 - `tfce_fwe_from_null`
+
+### `c2b_SVM_betweenperson_contrasts`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/c2b_SVM_betweenperson_contrasts.m`
+
+**CanlabCore**
+
+- `fmri_mask_image` *(@fmri_mask_image)*
+- `load_atlas`
+- `montage` *(@region)* — `ambiguous`
+- `region` *(@region)*
+- `size` *(@inplace)* — `dotcall`
+- `threshold` *(@atlas)* — `ambiguous_within_repo`, 5 candidates
+- `title_montage` *(@fmridisplay)*
+
+**LaBGAScore**
+
+- `plugin_set_figure_size`
 
 ### `c2f_run_MVPA_regression_single_trial`
 
@@ -558,6 +583,22 @@ No external dependencies.
 - `linearSvmClf`
 - `pipeline` — `ambiguous`
 
+### `prep_3d_run_SVM_betweenperson_contrasts`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/prep_3d_run_SVM_betweenperson_contrasts.m`
+
+**CanlabCore**
+
+- `fmri_mask_image` *(@fmri_mask_image)*
+- `montage` *(@region)* — `ambiguous`
+- `region` *(@region)*
+- `title_montage` *(@fmridisplay)*
+
+**LaBGAScore**
+
+- `LaBGAScore_smart_parallel_pool_setup`
+- `plugin_set_figure_size`
+
 ### `prep_3f_create_fmri_data_single_trial_object`
 
 `Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/prep_3f_create_fmri_data_single_trial_object.m`
@@ -603,6 +644,41 @@ No external dependencies.
 **Neuroimaging_Pattern_Masks**
 
 - `apply_all_signatures`
+
+### `svm_betweenperson_get_data`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_betweenperson_get_data.m`
+
+**CanlabCore**
+
+- `apply_mask` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
+- `group` *(@group)* — `dotcall`
+- `remove_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
+- `replace_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
+- `rescale` *(@fmri_data)* — `dotcall`
+
+### `svm_betweenperson_predictive_model`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_betweenperson_predictive_model.m`
+
+**CanlabCore**
+
+- `fit` *(@predictive_model)* — `ambiguous`
+- `predict` *(@predictive_model)* — `ambiguous`
+- `predictive_model` *(@predictive_model)*
+- `weight_map_object` *(@predictive_model)*
+
+### `svm_betweenperson_searchlight`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_betweenperson_searchlight.m`
+
+**CanlabCore**
+
+- `statistic_image` *(@statistic_image)*
+
+**LaBGAScore**
+
+- `tfce_volume`
 
 ### `svm_contrasts_benchmark`
 
@@ -665,4 +741,16 @@ No external dependencies.
 **LaBGAScore**
 
 - `tfce_volume`
+
+### `svm_linear_path_gram`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_linear_path_gram.m`
+
+No external dependencies.
+
+### `svm_residualize_map`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/svm_residualize_map.m`
+
+No external dependencies.
 

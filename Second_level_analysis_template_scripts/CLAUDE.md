@@ -72,7 +72,7 @@ So:
 - `prep_1_set_conditions_contrasts_colors.m`
 - `prep_1b_prep_behavioral_data.m`
 
-**Group 2 — core analysis scripts, in `core_scripts_to_run_without_modifying/`.** These are exactly the scripts referenced by the ALL-CAPS `%%` section headers in `a2_set_default_options.m` (per that file's own convention: *"If the title of the section below is capitalized, the scripts and their options have been revamped by @lukasvo76 already"*). Two lowercase (non-revamped) headers in that file — `prep_3d_run_SVMs_betweenperson_contrasts` and the `z_batch_publish_*` options — are **excluded**, along with every other script in `core_scripts_to_run_without_modifying/` not listed below:
+**Group 2 — core analysis scripts, in `core_scripts_to_run_without_modifying/`.** These are exactly the scripts referenced by the ALL-CAPS `%%` section headers in `a2_set_default_options.m` (per that file's own convention: *"If the title of the section below is capitalized, the scripts and their options have been revamped by @lukasvo76 already"*). One lowercase (non-revamped) header in that file — the `z_batch_publish_*` options — is **excluded**, along with every other script in `core_scripts_to_run_without_modifying/` not listed below. (`prep_3d`/`c2b` were lowercase until their v9.0 rewrite, 2026-12-21; `prep_3e` was retired then.)
 
 | Script | Role |
 |---|---|
@@ -82,6 +82,8 @@ So:
 | `c2a_second_level_regression.m` | Displays/thresholds results from `prep_3a_...` |
 | `prep_3c_run_SVMs_on_contrasts_masked.m` | Within-subject SVM per contrast, masked (`predictive_model` engine since v9.0); saves results |
 | `c2_SVM_contrasts_masked.m` | Reports SVM results from `prep_3c_...`; bootstrap and stability selection of the weights for the `predictive_model` engine |
+| `prep_3d_run_SVM_betweenperson_contrasts.m` | Between-person SVM (two groups from `DAT.BETWEENPERSON`) on one contrast or condition image per subject (v9.0, `svm_betweenperson_predictive_model` engine; replaces `prep_3e`); saves results and the all-subject model |
+| `c2b_SVM_betweenperson_contrasts.m` | Reports `prep_3d` results; subject bootstrap and stability selection of the weights; searchlight maps |
 | `prep_3f_create_fmri_data_single_trial_object.m` | Builds an `fmri_data_st` single-trial object from single-trial con images (produced by `LaBGAScore_firstlevel_s2_fit_model.m`), attaching ratings/VIFs metadata |
 | `prep_3g_create_fmri_data_runwise_contrast_object.m` | Builds an `fmri_data_st` object of runwise contrasts from condition betas, attaching runwise phenotype metadata |
 | `c2f_run_MVPA_regression_single_trial.m` | MVPA regression (default PCR) on a continuous outcome, on the single-trial object from `prep_3f_...` |
@@ -132,7 +134,7 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 21 scripts in README.md's Script reference (4 Group 1 + 17 Group 2, `c2i_dice_conjunction` added 2026-12-16) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18) and the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1), so 35 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 23 scripts in README.md's Script reference (4 Group 1 + 19 Group 2, `c2i_dice_conjunction` added 2026-12-16, `prep_3d`/`c2b` 2026-12-22) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1) and the five between-person / shared SVM helpers (`svm_betweenperson_get_data`, `_predictive_model`, `_searchlight`, `svm_linear_path_gram`, `svm_residualize_map`; added 2026-12-22), so 42 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
 **Regeneration recipe** (last run 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`; before that 2026-12-18, after e1 v1.3 and the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
@@ -530,6 +532,66 @@ noise, and familywise error 4-7% on 100 sign-flipped null datasets. Keep it that
 **Still open.** The legacy searchlight needs `searchlight_disti_Lukas`, which
 canlab/CanlabCore#95 removes; `prep_3c` skips it with a warning once it is gone. Its
 `voxel_size` `[2 2 2]` hardcode goes with it.
+
+**v9.3-v9.4 (2026-12-21/22), shared with the between-person engine.** Keep:
+- **`svm_linear_path_gram` is the fitting core of BOTH engines.** It fits every model in
+  the span of the training rows from one Gram matrix (exact for the L2 SVM: the solution
+  lies in that span). Validated against direct fitclinear fits on eBPT (`val_gram`,
+  scores and weights to solver tolerance). It runs fitclinear to the optimum
+  (`BetaTolerance` 0, `DeltaGradientTolerance` 1e-8, `IterationLimit` 1e6) and fixes the
+  RNG per fit, restoring the caller's state, so two runs give identical scores and nulls.
+  The defaults stopped at ~8x the minimum objective; do not drop the tolerances to save
+  time.
+- **The all-image / all-subject model (`pm_full`) uses the same tolerances**
+  (`local_tight_options` in both engines). `c2`/`c2b` bootstrap that object, and
+  `@predictive_model/bootstrap` copies its `modeloptions`, so the bootstrap inherits them.
+- **C_best is the median log10 C over the outer folds**, snapped to the grid. `mode()`
+  returned the LOWEST C whenever all folds chose differently (eBPT s10: [1.5 2 3 2.5 -3]
+  -> -3, a far more regularised weight map than any fold used).
+- **`tune 'auto'`**: C is tuned only in outer folds whose training rows are not separable
+  at C = 1. Whole-brain data are usually separable, where C barely matters and tuning
+  costs ~18x. Repeated CV (`repeats`, template default 10) and the permutation test
+  repeat the WHOLE repeated procedure; the statistic is computed on the repeat-averaged
+  decision values.
+- **Update mode** `refit_from_saved_svm` (prep_3c) is for bringing old results up to
+  date once; it never goes in `a2`.
+
+## The between-person SVM path (prep_3d/c2b v9.x, Dec 2026)
+
+Rewritten 2026-12-21/22 and validated on proj_eBPT_Yoni model_1 (HC vs CLBP, study copies
+`s10`/`s11`); benchmark against LaBGAScore's TDT script and reference numbers in the
+README's "Between-person SVM" section. `prep_3e` (the same on condition images) is
+retired into `mygroupnamefield_svm_between = 'conditions'`.
+
+**Files.** `svm_betweenperson_get_data` (one image per subject, group and nuisance
+columns from `DAT.BETWEENPERSON`, mask via `plugin_resample_mask_to_data`, scaling incl.
+`'zscorevoxels'`), `svm_betweenperson_predictive_model` (stratified repeated folds, C
+`'auto'`, class weighting, AUC with DeLong CI, whole-procedure permutation, nuisance
+benchmark, `pm_full`), `svm_betweenperson_searchlight` (ridge, closed-form CV on the same
+folds, label permutations within folds, TFCE / max-statistic FWE, TFCE FDR),
+`svm_residualize_map` (in-fold residualisation as a linear map), `svm_linear_path_gram`
+(shared core).
+
+**Keep these right.**
+- **In-fold residualisation is a linear map R of all subjects' images** built from the
+  TRAINING subjects' coefficients (`residualizeFold` rules: covariates centred on the
+  training mean, intercept absorbed, columns constant within the fold dropped). The Gram
+  core then works on R G R', so permutations stay cheap: the covariates do not depend on
+  the labels. Residualising on all subjects before CV, as the TDT script does, lets the
+  test subjects inform the nuisance fit; do not reintroduce it. The searchlight applies
+  the same R per sphere.
+- **Within-subject covariates are not offered on purpose**: a subject-level covariate is
+  identical for both images of a subject and cancels in forced choice.
+- **`c2b` reads the nuisance variables `prep_3d` used from its results**, not from `a2`,
+  and with covariates bootstraps images residualised on all subjects, matching `pm_full`.
+- **AUC is primary.** With class weighting the decision threshold is still not
+  calibrated (eBPT: sensitivity 84, specificity 38), so balanced accuracy at 0 is
+  descriptive only.
+- **Name length.** MATLAB allows 63 characters for a script name; a study prefix like
+  `ebptyoni_secondlevel_m1_s10_` plus `prep_3d_run_SVM_betweenperson_contrasts` is 67.
+  Study copies drop `run_` (`..._s10_prep_3d_SVM_betweenperson_contrasts.m`).
+- **TDT script (LaBGAScore `decoding_toolbox`) is legacy**: kept for DISCOVERIE/CFS
+  reproducibility; new between-person decoding uses `prep_3d`.
 
 ## Mask resampling: do not re-introduce `mask.dat(mask.dat < 1) = 0`
 

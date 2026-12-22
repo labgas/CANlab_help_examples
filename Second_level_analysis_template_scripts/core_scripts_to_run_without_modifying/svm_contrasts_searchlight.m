@@ -49,6 +49,10 @@ function sl = svm_contrasts_searchlight(cat_obj, info, varargin)
 %     .t_obj     statistic_image: one-sample t of the held-out predictions;
 %                .p = max-statistic FWE p
 %     .tfce_obj  statistic_image: TFCE of the t map; .p = TFCE FWE p
+%     .tfce_p_unc  per-voxel permutation p of the TFCE map (uncorrected) and
+%     .tfce_q_fdr  its Benjamini-Hochberg q (FDR), both SECONDARY to the TFCE
+%                FWE p, as prep_3a/c2a (2026-12-21; c2/c2b option
+%                tfce_correction_svm(_between) = 'fdr' reports them)
 %     .acc, .t, .tfce, .acc_p_unc, .acc_p_fwe, .t_p_fwe, .tfce_p_fwe (vectors)
 %     .size (voxels per sphere), .null_max_acc/_t/_tfce, .null_mean_acc,
 %     .options, .n, .time_s
@@ -155,11 +159,17 @@ if o.nperm > 0
     if o.tfce
         [sl.tfce, dh] = local_tfce(sl.t, wh, dim, []);
         tmax = zeros(o.nperm, 1);
+        obs_tfce = sl.tfce;
+        cnt = zeros(size(obs_tfce));               % per-voxel exceedances: TFCE p_unc, then FDR
         parfor (b = 1:o.nperm, nw)
-            tmax(b) = max(local_tfce(double(nullt(:, b)), wh, dim, dh));
+            tfb = local_tfce(double(nullt(:, b)), wh, dim, dh);
+            tmax(b) = max(tfb);
+            cnt = cnt + (tfb >= obs_tfce);
         end
         sl.null_max_tfce = tmax;
-        sl.tfce_p_fwe = local_fwe(sl.tfce, tmax);
+        sl.tfce_p_fwe = local_fwe(sl.tfce, tmax);          % PRIMARY
+        sl.tfce_p_unc = (cnt + 1) / (o.nperm + 1);         % secondary: per-voxel permutation p
+        sl.tfce_q_fdr = local_bh(sl.tfce_p_unc);           % secondary: Benjamini-Hochberg q of it
     end
 end
 
@@ -181,6 +191,9 @@ if o.verbose
     if o.nperm > 0
         fprintf('; null mean %.1f%%\nVoxels at FWE p < .05: TFCE %d, accuracy max-statistic %d, t max-statistic %d', ...
             sl.null_mean_acc, sum(local_get(sl, 'tfce_p_fwe') < .05), sum(sl.acc_p_fwe < .05), sum(sl.t_p_fwe < .05));
+        if isfield(sl, 'tfce_q_fdr')
+            fprintf('\nTFCE, secondary: FDR q < .05 %d, uncorrected p < .05 %d', sum(sl.tfce_q_fdr < .05), sum(sl.tfce_p_unc < .05));
+        end
     end
     fprintf(' (%.1f min)\n', sl.time_s / 60);
 end
@@ -249,4 +262,13 @@ for q = 1:size(off, 1)
     ii{q} = nbidx(ok); jj{q} = centre(ok);
 end
 A = sparse(vertcat(ii{:}), vertcat(jj{:}), 1, nv, nv);
+end
+
+
+function q = local_bh(p)
+% Benjamini-Hochberg adjusted p (q) values; voxels with q < .05 are the BH FDR .05 set
+[ps, i] = sort(p(:));
+m = numel(ps);
+qs = min(1, cummin(ps .* m ./ (1:m)', 'reverse'));
+q = zeros(size(p)); q(i) = qs;
 end

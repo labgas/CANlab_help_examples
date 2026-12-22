@@ -19,8 +19,8 @@
 %   indicate that both scripts consume the same set of default options
 % * If a section title is capitalized, that script and its options have
 %   already been revamped/brought up to date by @lukasvo76; lowercase
-%   section titles (prep_3d_run_SVMs_betweenperson_contrasts,
-%   z_batch_publish_everything/z_batch_publish_analyses) have not
+%   section titles (z_batch_publish_everything/z_batch_publish_analyses)
+%   have not
 % * See the corresponding script's own header for what each option does -
 %   this file only sets the defaults, it does not document them individually
 %
@@ -391,10 +391,10 @@ holdout_set_method_svm = 'onesample';                                           
 holdout_set_type_svm = 'kfold';                                                 % 'kfold', 'leave_one_subject_out'      holdout set for cross-validation - the latter is not recommended
     nfolds_svm = 5;                                                                 % default 5                             number of cross-validation folds for kfold
     inner_k_svm = 4;                                                                % default 4                             predictive_model: inner folds for nested C tuning
-tune_C_svm = true;                                                              % default true                          predictive_model: tune C by nested CV; false fixes C = 1
+tune_C_svm = 'auto';                                                            % default 'auto'                        predictive_model: C = 1 in outer folds whose training images are separable at C = 1 (whole brain: always), else nested CV; true always tunes; false fixes C = 1
                                                                                     % no difference with whole-brain masks (separable images), +2 points on average
                                                                                     % with 500-2000 voxel masks, at ~11x the cost of one fit
-repeat_folds_svm = 1;                                                           % default 1                             predictive_model: outer CV repeats with different fold seeds
+repeat_folds_svm = 10;                                                          % default 10                            predictive_model: outer CV repeats with different fold seeds; decision values averaged, permutation test of the whole repeated procedure
 cv_seed_svm = 20261218;                                                         % integer                               predictive_model: seed for folds and permutations
 nperm_svm = 1000;                                                               % default 1000, 5000 for publication    predictive_model: permutations (within-subject label swaps); 0 skips the test
 maskname_svm = which('gm_mask_canlab2023_coarse_fmriprep20_0_20.nii');          % default use of gray matter mask based on canlab 2023 atlas
@@ -435,6 +435,7 @@ save_figures_svm = false;                                       % default false 
 q_threshold_svm = .05;                                          % threshold for FDR-corrected display items
 p_threshold_svm = .005;                                         % threshold for uncorrected display items
 k_threshold_svm = 50;                                           % extent threshold for both corrected and uncorrected display items
+tfce_correction_svm = 'fwe';                                    % 'fwe' (default) or 'fdr': correction of the searchlight TFCE map that c2 reports (predictive_model engine), as tfce_correction for c2a; FWE is primary
 boot_seed_svm = [];                                             % predictive_model: bootstrap seed, empty = cv_seed_svm
 stab_threshold_svm = 0.9;                                       % predictive_model: selection frequency for "stable" (> 0.5)
 stab_EV_svm = 1;                                                % predictive_model: target expected number of false selections E(V); 1 is a familywise-type budget, far stricter than FDR q < .05 on a dense SVM map (eBPT model_1: 46/0/13 stable vs 4108/1232/1547 FDR voxels), see the README
@@ -450,10 +451,42 @@ atlasname_svm = {};                                             % atlas object u
                                                                     %           an atlas object, typically corresponding to your mask
 
 
-%% prep_3d_run_SVMs_betweenperson_contrasts options
-% --------------------------------------------------------------------
-% see prep_3b & prep_3c options above as well as the following:
-myscaling_svm_between = 'raw'; % see above
+%% PREP_3D_RUN_SVM_BETWEENPERSON_CONTRASTS & C2B_SVM_BETWEENPERSON_CONTRASTS
+% -------------------------------------------------------------------------
+% between-person SVM (group +1 vs -1 from DAT.BETWEENPERSON), v9.0 (2026-12-21);
+% see the headers of both scripts and svm_betweenperson_predictive_model
+
+mygroupnamefield_svm_between = 'contrasts';                        % 'contrasts' (DATA_OBJ_CON*) or 'conditions' (DATA_OBJ/DATA_OBJsc; replaces prep_3e)
+cons2svm_between = [];                                              % indices of contrasts/conditions to classify, [] = all
+groupvar_svm_between = 'group';                                    % column of DAT.BETWEENPERSON.(field){c}; falls back to DAT.BETWEENPERSON.group
+myscaling_svm_between = 'raw';                                     % 'raw', 'scaled' (z-scored conditions), 'scaled_contrasts' (l2norm, contrasts only) or 'zscorevoxels' (voxels z-scored across subjects, label-blind)
+maskname_svm_between = maskname_svm;                               % mask for the features
+tune_C_svm_between = 'auto';                                       % C = 1 in outer folds whose training subjects are separable at C = 1, else nested C (inner criterion AUC); true = always nested; false = C 1
+    inner_k_svm_between = 4;
+nfolds_svm_between = 5;                                            % outer folds, stratified on group
+repeat_folds_svm_between = 10;                                     % outer CV repeats: decision values averaged over fold splits, permutation test of the whole repeated procedure
+cv_seed_svm_between = 20261221;
+balance_svm_between = true;                                        % classes weighted equally in the SVM loss ('Prior','uniform')
+nperm_svm_between = 1000;                                          % whole-procedure permutations within folds; 1000 for exploring, 5000 for publication
+cv_strata_svm_between = {};                                        % columns of DAT.BETWEENPERSON.(field){c} to balance across folds in addition to group, e.g. {'site'}
+covs_svm_between = {};                                             % columns regressed out of the images IN-FOLD (training subjects only); text/categorical columns are factors
+folds_var_svm_between = '';                                        % column defining the outer folds (leave-one-site-out); sets repeat_folds_svm_between to 1
+parallelstr_svm_between = 'parallel';
+dosearchlight_svm_between = false;                                  % ridge searchlight, closed-form CV on the same folds, TFCE + FWE
+    searchlight_radius_svm_between = 3;                            % voxels
+    searchlight_alpha_svm_between = 1;
+dosave_svm_between = true;
+save_figures_svm_between = false;
+dobootstrap_svm_between = true;                                    % c2b: bootstrap of the full-data weight map
+    boot_n_svm_between = 5000;
+dostabilityselection_svm_between = 'auto';                         % c2b: only when the bootstrap collapses (> 50% of voxels at the p floor); true/false
+    stab_threshold_svm_between = 0.9;
+    stab_EV_svm_between = 1;
+q_threshold_svm_between = .05;                                     % c2b: FDR q, bootstrap map
+p_threshold_svm_between = .001;                                    % c2b: uncorrected p, bootstrap map
+k_threshold_svm_between = 10;                                      % c2b: extent, all maps
+tfce_correction_svm_between = 'fwe';                               % c2b: 'fwe' (default) or 'fdr', searchlight TFCE map, as tfce_correction_svm
+atlasname_svm_between = atlasname_svm;                             % c2b: region labels
 
 
 %% PREP_3F_CREATE_FMRI_DATA_SINGLE_TRIAL_OBJECT

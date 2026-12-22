@@ -75,8 +75,6 @@ prep_3c_run_SVMs_on_contrasts_masked
 
 prep_3d_run_SVM_betweenperson_contrasts
 
-prep_3e_run_SVM_betweenperson_contrasts_on_conditions
-
 % You can also run z_batch_publish_image_prep_and_qc to run these and
 % create an .html file with the output.
 

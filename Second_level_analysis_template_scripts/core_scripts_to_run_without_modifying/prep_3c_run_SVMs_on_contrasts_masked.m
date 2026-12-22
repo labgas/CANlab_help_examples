@@ -143,8 +143,12 @@
 %           below the SVM in forced choice on proj_eBPT_Yoni
 %           use CANlab's predict function https://github.com/canlab/CanlabCore/blob/master/CanlabCore/%40fmri_data/predict.m
 %
-% * *tune_C_svm* (pm)                       true (default) tunes C by nested CV;
-%                                           false fixes C = 1. Benchmarked on 
+% * *tune_C_svm* (pm)                       'auto' (default since v9.4): per
+%                                           outer fold, C = 1 when the training
+%                                           images are separable at C = 1 (whole
+%                                           brain: always), else C tuned by
+%                                           nested CV; true always tunes; false
+%                                           fixes C = 1. Benchmarked on 
 %                                           proj_eBPT_Yoni model_1 (n = 195,
 %                                           2026-12-18): no difference with
 %                                           whole-brain masks (the images are 
@@ -159,15 +163,44 @@
 % * *nfolds_svm*, *inner_k_svm* (pm)        outer and inner fold counts, default 5 and 4
 %
 % * *repeat_folds_svm* (pm)                 outer CV repeats with different fold 
-%                                           seeds, default 1; decision values are 
-%                                           averaged over repeats, the permutation 
-%                                           test uses repeat 1
+%                                           seeds, default 10 (v9.4; was 1);
+%                                           decision values are averaged over
+%                                           repeats, and the permutation test
+%                                           repeats the whole repeated procedure
 %
 % * *cv_seed_svm* (pm)                      integer seed for folds and permutations
 %
 % * *nperm_svm* (pm)                        permutations (within-subject label 
 %                                           swaps), default 1000, 5000 for 
 %                                           publication; 0 skips the test
+%
+% * *refit_from_saved_svm* (pm)             UPDATE MODE, default false. NOT
+%                                           needed in a normal run with the
+%                                           current templates: leave it false.
+%                                           true loads the results file a
+%                                           previous run of THIS script saved
+%                                           (same options, same data) and,
+%                                           without repeating the cross-
+%                                           validation or the permutations
+%                                           (hours per contrast),
+%                                           1. recomputes C_best with the
+%                                              current rule and refits the
+%                                              all-image model (weight map,
+%                                              c2's bootstrap), and
+%                                           2. reruns the searchlight if
+%                                              dosearchlight_svm (minutes);
+%                                              with dosearchlight_svm = false
+%                                              the saved searchlight results
+%                                              are kept as they are.
+%                                           The report prints UPDATE MODE and
+%                                           the C_best change; each result
+%                                           carries .refit. Exists to update
+%                                           results saved before v9.3 (C_best
+%                                           by mode(), no searchlight TFCE
+%                                           p_unc/FDR); set it for one run
+%                                           only, e.g. as an extra -s setup of
+%                                           labgascore_run_headless.sh, never
+%                                           in a2. Run c2 afterwards.
 %
 %
 % *MANDATORY OPTIONS TO BE SPECIFIED IN THIS SCRIPT*
@@ -182,9 +215,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3c_run_SVMs_on_contrasts_masked.m         v9.2
+% prep_3c_run_SVMs_on_contrasts_masked.m         v9.4
 %
-% last modified: 2026/12/20
+% last modified: 2026/12/21
 %
 % v9.0  New default engine ml_method_svm = 'predictive_model'
 %       (svm_contrasts_predictive_model.m), after a benchmark of all three
@@ -214,6 +247,24 @@
 % v9.2  dostabilityselection_svm accepts 'auto' (new default; c2 v9.2 runs
 %       stability selection only when the bootstrap collapses). The legacy
 %       engines run their stability selection only for an explicit true.
+%
+% v9.3  svm_contrasts_predictive_model picks C_best, the C of the all-image
+%       model, as the median log10 C over the outer folds; mode() returned
+%       the LOWEST C whenever the folds all chose a different one. The
+%       searchlight also returns TFCE p_unc and FDR q (c2's
+%       tfce_correction_svm). Update mode refit_from_saved_svm brings results
+%       saved before v9.3 up to date without rerunning the permutations.
+%
+% v9.4  Engine on svm_linear_path_gram: every fit in the span of the training
+%       images from one Gram matrix (exact for the L2 SVM; ~n_vox/n_train
+%       fewer columns per fit). tune_C_svm 'auto' (new default): C tuned only
+%       in outer folds whose training images are not separable at C = 1.
+%       repeat_folds_svm default 10, and the permutation test now repeats the
+%       whole repeated procedure (statistic: forced choice of the repeat-
+%       averaged decision values). Matched with prep_3d (between-person).
+%       The all-image model (pm_full, bootstrapped by c2) is fitted with
+%       fitclinear run to the optimum (BetaTolerance 0, DeltaGradientTolerance
+%       1e-8), as the Gram core; the defaults stopped at ~8x the minimum.
 %
 %% GET AND SET OPTIONS
 % -------------------------------------------------------------------------
@@ -285,9 +336,9 @@ plugin_get_options_for_analysis_script;
 
 % Guarded defaults for options added in v9.0 (set in a2_set_default_options
 % from v9.0 on; older study copies of a2 lack them)
-if ~exist('tune_C_svm', 'var') || isempty(tune_C_svm),                               tune_C_svm = true; end
+if ~exist('tune_C_svm', 'var') || isempty(tune_C_svm),                               tune_C_svm = 'auto'; end
 if ~exist('inner_k_svm', 'var') || isempty(inner_k_svm),                             inner_k_svm = 4; end
-if ~exist('repeat_folds_svm', 'var') || isempty(repeat_folds_svm),                   repeat_folds_svm = 1; end
+if ~exist('repeat_folds_svm', 'var') || isempty(repeat_folds_svm),                   repeat_folds_svm = 10; end
 if ~exist('cv_seed_svm', 'var') || isempty(cv_seed_svm),                             cv_seed_svm = 20261218; end
 if ~exist('nperm_svm', 'var') || isempty(nperm_svm),                                 nperm_svm = 1000; end
 if ~exist('dostabilityselection_svm', 'var') || isempty(dostabilityselection_svm),   dostabilityselection_svm = 'auto'; end
@@ -297,6 +348,11 @@ if ~exist('parallelstr_svm', 'var') || isempty(parallelstr_svm),                
 if ~exist('searchlight_radius_svm', 'var') || isempty(searchlight_radius_svm),       searchlight_radius_svm = 3; end
 if ~exist('cons2searchlight_svm', 'var'),                                            cons2searchlight_svm = []; end
 if ~exist('searchlight_alpha_svm', 'var') || isempty(searchlight_alpha_svm),         searchlight_alpha_svm = 1; end
+% UPDATE MODE (v9.3), deliberately not in a2: see refit_from_saved_svm above
+if ~exist('refit_from_saved_svm', 'var') || isempty(refit_from_saved_svm),           refit_from_saved_svm = false; end
+if refit_from_saved_svm && ~strcmpi(ml_method_svm, 'predictive_model')
+    error('refit_from_saved_svm needs ml_method_svm = ''predictive_model''.');
+end
 
 % The legacy engines' searchlight calls CanlabCore's searchlight_disti_Lukas,
 % which canlab/CanlabCore#95 removes (ungrouped folds, C = eps). The
@@ -315,7 +371,7 @@ end
 %   than the defaults you set in your model-specific version of a2_set_default_options.m
 
 % ml_method_svm = 'predictive_model'/'oofmridataobj'/'predict';
-% tune_C_svm = true/false;                      % predictive_model
+% tune_C_svm = 'auto'/true/false;               % predictive_model
 %    inner_k_svm = [number];                    % predictive_model
 % repeat_folds_svm = [number];                  % predictive_model
 % cv_seed_svm = [integer];                      % predictive_model
@@ -340,6 +396,7 @@ end
 %    searchlight_radius_svm = z;
 %    cons2searchlight_svm = [con_indices];
 %    searchlight_alpha_svm = [number];          % predictive_model
+% refit_from_saved_svm = true;                  % predictive_model, UPDATE MODE ONLY (see header): one run, never a2
 
 
 %% LOAD NECESSARY VARIABLES IF NEEDED
@@ -458,11 +515,36 @@ for c = 1:kc
         scaling_string = info.scaling_string;
         if ~isempty(svmmask), cat_obj.mask_descrip = maskname_svm; end
         
-        printhdr('Cross-validated linear SVM (@predictive_model linear_svm)');
-        out = svm_contrasts_predictive_model(cat_obj, 'strata', info.strata, ...
-            'tune', tune_C_svm, 'outer_k', nfolds_svm, 'inner_k', inner_k_svm, ...
-            'repeats', repeat_folds_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm, ...
-            'parallel', strcmp(parallelstr_svm, 'parallel'));
+        if refit_from_saved_svm
+            % UPDATE MODE (v9.3): the saved run's CV and permutations, C_best and the all-image model renewed
+            if ~exist('saved_svm_results', 'var')
+                if exist('maskname_short', 'var')
+                    saved_svm_file = fullfile(resultsdir, ['svm_stats_results_contrasts_', scaling_string, '_', maskname_short, '_', results_suffix, '.mat']);
+                else
+                    saved_svm_file = fullfile(resultsdir, ['svm_stats_results_contrasts_', scaling_string, '_', results_suffix, '.mat']);
+                end
+                if ~exist(saved_svm_file, 'file')
+                    error('refit_from_saved_svm: %s not found. Run without refit_from_saved_svm.', saved_svm_file);
+                end
+                saved_svm_results = load(saved_svm_file);
+                fprintf('\nUPDATE MODE (refit_from_saved_svm): cross-validation and permutation results from\n%s\n', saved_svm_file);
+                if ~dosearchlight_svm && isfield(saved_svm_results, 'searchlight_svm_stats')
+                    searchlight_svm_stats = saved_svm_results.searchlight_svm_stats;   % kept as saved
+                    keep_saved_searchlight_svm = true;
+                end
+            end
+            if numel(saved_svm_results.svm_stats_results) < c || isempty(saved_svm_results.svm_stats_results{c})
+                error('refit_from_saved_svm: no saved result for contrast %d. Run without refit_from_saved_svm.', c);
+            end
+            printhdr('UPDATE MODE: saved cross-validated linear SVM, all-image model refitted');
+            out = svm_contrasts_predictive_model(cat_obj, 'refit_from', saved_svm_results.svm_stats_results{c});
+        else
+            printhdr('Cross-validated linear SVM (@predictive_model linear_svm)');
+            out = svm_contrasts_predictive_model(cat_obj, 'strata', info.strata, ...
+                'tune', tune_C_svm, 'outer_k', nfolds_svm, 'inner_k', inner_k_svm, ...
+                'repeats', repeat_folds_svm, 'nperm', nperm_svm, 'seed', cv_seed_svm, ...
+                'parallel', strcmp(parallelstr_svm, 'parallel'));
+        end
         out.contrast = c; out.contrastname = analysisname; out.strata_name = info.strata_name;
         if ~isempty(svmmask), out.maskname = maskname_svm; end
         
@@ -1102,7 +1184,7 @@ if dosavesvmstats
 %     save(savefilenamedata, 'svm_stats_results', 'svm_pm_objects','-v7.3');
 %     fprintf('\nSaved svm_stats_results_contrasts\n');
     
-    if dosearchlight_svm
+    if dosearchlight_svm || exist('keep_saved_searchlight_svm', 'var')
         save(savefilenamedata, 'searchlight_svm_stats','-append');
         fprintf('\nAdded searchlight results to saved svm_stats_results_contrasts\n');
     end
