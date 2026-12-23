@@ -1,11 +1,11 @@
-%% c2g_run_multivariate_mediation_single_trial.m
+%% c2g_run_mediation_st.m
 %
 %
 % *USAGE*
 %
 % This script runs multivariate mediation analysis (PDM) on a continuous
 % outcome Y, on an fmri_data_st object created by
-% prep_3f_create_fmri_data_single_trial_object.m. That script should be run
+% prep_3f_create_st_object.m. That script should be run
 % first, or this script will load the saved data object if it exists.
 %
 % Many of the options below get passed into CANlab's multivariateMediation
@@ -16,17 +16,17 @@
 %
 %   /data/master_github_repos/LaBGAScore/clean/labgascore_run_headless.sh -d /data/proj_xxx \
 %       -s <proj>_secondlevel_m<M>_s0_a_set_up_paths_always_run_first \
-%       <proj>_secondlevel_m<M>_s<N>_c2g_run_multivariate_mediation_single_trial
+%       <proj>_secondlevel_m<M>_s<N>_c2g_run_mediation_st
 %
 % Or, interactively from the Matlab terminal (use this when you want
 % higher-resolution figures, or are debugging):
 %
-%   LaBGAScore_prov_publish('c2g_run_multivariate_mediation_single_trial', htmlsavedir)
+%   LaBGAScore_prov_publish('c2g_run_mediation_st', htmlsavedir)
 %
 % NOTE: publish() catches a script error into the html and returns normally, so
 % a crashed run looks exactly like a successful one. Prefer the routes above,
 % which read the report back and check for a caught error, over a bare
-% publish('c2g_run_multivariate_mediation_single_trial','outputDir',htmlsavedir).
+% publish('c2g_run_mediation_st','outputDir',htmlsavedir).
 %
 %
 % *DOCUMENTATION*
@@ -58,6 +58,15 @@
 %
 % * myscaling_pdm            default 'raw'; 'raw', 'centerimages', 'zscoreimages', 'l2normimages', or 'zscorevoxels'
 %
+% * contrasts_pdm            which conditions form the treatment X, one row per analysis:
+%                            {name, {condition names}, [X value per condition]}, e.g.
+%                            {'infl 4 vs infl 2', {'infl_4','infl_2'}, [1 -1];
+%                             'infl 2-3-4 linear', {'infl_2','infl_3','infl_4'}, [-1 0 1]}
+%                            Condition names as in the trial table's condition column (exact match).
+%                            Default []: derived from DAT.contrasts rows with exactly two non-zero
+%                            weights of opposite sign whose DAT.conditions are trial conditions
+%                            (X = sign of the weight); errors if none qualify (v3.0)
+%
 % _Statistics and results visualization options_
 %
 % * nPDM                     default 10; number of PDMs to retain, chances are very low that meaningful variance is explained by PDM # > 10
@@ -85,7 +94,9 @@
 %
 % * cons2exclude_dat_st      cell array of excluded condition names
 % * behav_outcome_dat_st     outcome variable name
-% * subj_identifier_dat_st   subject identifier variable name
+% * subj_identifier_dat_st   subject identifier variable name (objects from prep_3f < v4.0 only;
+%                            v4.0 writes 'subject')
+% * cond_identifier_dat_st   condition variable name (prep_3f < v4.0 only; v4.0 writes 'condition')
 % * group_identifier_dat_st  group identifier variable name
 %
 %
@@ -102,9 +113,30 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2g_run_multivariate_mediation_single_trial.m         v2.1
+% c2g_run_mediation_st.m         v3.1
 %
-% last modified: 2026/08/14
+% last modified: 2026/12/23
+%
+% v3.1  The object is always reloaded from disk (it is changed in place).
+%       Montages and region tables are skipped, with a message, when a
+%       component has no FDR-surviving regions (montage([]) crashed).
+% v3.0  Renamed from c2g_run_multivariate_mediation_single_trial (43
+%       characters; a study copy's name must stay within MATLAB's 63).
+%       DEFECT FIXED: v2.1 coded the treatment X within each condition's
+%       block (max -> 1, then min -> -1 on a constant block), so X was -1 for
+%       every trial and the PDMs were estimated with a constant treatment.
+%       PDM results from v2.1 are not interpretable and need rerunning.
+%       Now X comes from contrasts_pdm (or the sign of the DAT.contrasts
+%       weights), conditions are matched exactly (v2.1: contains()), and
+%       contrasts that cannot form a treatment are skipped with a message.
+%       Y is fmri_dat.Y (v2.1: the metadata column behav_outcome_dat_st).
+%       Reads prep_3f v4.0 objects ('subject'/'condition' columns). Mask
+%       resampled with plugin_resample_mask_to_data (v2.1 binarized, then
+%       interpolated, then applied: edge voxels kept at partial values).
+%       nPDM2retain falls back to nPDM when |ab| has no local maximum.
+%       Fixed: unmasked runs referenced maskname_short in the PDM file name;
+%       the source-reconstruction file check tested only its first line.
+%       Region labels use atlasname_glm if set (was hardcoded canlab2023).
 
 
 %% GET AND SET OPTIONS
@@ -180,57 +212,73 @@ if ~exist('DSGN','var') || ~exist('DAT','var')
 
 end
 
-if ~exist('fmri_dat','var')
-    
-    if ~isempty(cons2exclude_dat_st)
-        load(fullfile(resultsdir, ['single_trial_fmri_data_st_object_', behav_outcome_dat_st, '_exclude_cond_', char([cons2exclude_dat_st{:}]), '_', results_suffix, '.mat']));
-        
-    else
-        load(fullfile(resultsdir, ['single_trial_fmri_data_st_object_', behav_outcome_dat_st, '_', results_suffix, '.mat']));
+% Always reload (v3.1): the sections below change fmri_dat in place (mask,
+% scaling, z-scored Y), and c2f changes it too, so an object left in the
+% workspace by an earlier run may already be modified.
+clear fmri_dat
 
-    end
+if ~isempty(cons2exclude_dat_st)
+    load(fullfile(resultsdir, ['single_trial_fmri_data_st_object_', behav_outcome_dat_st, '_exclude_cond_', char([cons2exclude_dat_st{:}]), '_', results_suffix, '.mat']));
+else
+    load(fullfile(resultsdir, ['single_trial_fmri_data_st_object_', behav_outcome_dat_st, '_', results_suffix, '.mat']));
 end
 
 
 %% DEFINE SUBJECT AND CONDITION IDENTIFIERS
 % -------------------------------------------------------------------------
 
-subject_id = fmri_dat.metadata_table.(subj_identifier_dat_st);
+% prep_3f v4.0 writes 'subject' and 'condition'; older objects carry the
+% phenotype file's identifier and the events' trial_type column.
+md_vars = fmri_dat.metadata_table.Properties.VariableNames;
+if ismember('subject', md_vars), subj_col_pdm = 'subject'; else, subj_col_pdm = subj_identifier_dat_st; end
+if ismember('condition', md_vars), cond_col_pdm = 'condition'; else, cond_col_pdm = cond_identifier_dat_st; end
+clear md_vars
+
+subject_id = fmri_dat.metadata_table.(subj_col_pdm);
+if iscategorical(subject_id) || isstring(subject_id), subject_id = cellstr(subject_id); end
 [uniq_subject_id, ~, subject_id] = unique(subject_id,'stable');
 fmri_dat.metadata_table.subject_id = subject_id;
 n_subj = size(uniq_subject_id,1);
 
-cond_id = fmri_dat.metadata_table.(cond_identifier_dat_st);
-[uniq_cond_id, ~, cond_id] = unique(cond_id,'stable');
-fmri_dat.metadata_table.cond_id = cond_id;
+trial_cond = fmri_dat.metadata_table.(cond_col_pdm);
+if iscategorical(trial_cond) || isstring(trial_cond), trial_cond = cellstr(trial_cond); end
+uniq_trial_cond = unique(trial_cond, 'stable');
 
-if ~isempty(cons2exclude_dat_st)
-
-    for cont = 1:size(DAT.contrastnames,2)
-        for con = 1:size(cons2exclude_dat_st,2)
-            cont2include(cont,con) = ~contains(DAT.contrastnames{1,cont},cons2exclude_dat_st{con});
+% TREATMENT DEFINITIONS (v3.0): {name, {conditions}, [X values]} per row
+if ~exist('contrasts_pdm','var') || isempty(contrasts_pdm)
+    contrasts_pdm = cell(0, 3);
+    for cont = 1:size(DAT.contrasts, 1)
+        w = DAT.contrasts(cont, :);
+        nz = find(w ~= 0);
+        if numel(nz) == 2 && prod(sign(w(nz))) < 0 && all(ismember(DAT.conditions(nz), uniq_trial_cond))
+            contrasts_pdm(end+1, :) = {DAT.contrastnames{cont}, DAT.conditions(nz), sign(w(nz))}; %#ok<SAGROW>
+        else
+            fprintf('Contrast %s skipped: needs exactly two trial conditions with opposite weights\n', DAT.contrastnames{cont});
         end
-        idx_cont2include = all(cont2include,2);
     end
-
-    clear cont con
-
-    contrastnames2include = DAT.contrastnames(idx_cont2include');
-    contrastweights2include = DAT.contrasts(idx_cont2include,:);
-
-else
-    
-    contrastnames2include = DAT.contrastnames;
-    contrastweights2include = DAT.contrasts;
-    
+    clear cont w nz
 end
-
-for cont = 1:size(contrastnames2include,2)
-    contweights2include(cont,:) = abs(contrastweights2include(cont,:));
-    idx_contweights2include = logical(contweights2include);
+if isempty(contrasts_pdm)
+    error(['\nNo treatment X could be formed: set contrasts_pdm, e.g.\n' ...
+        '  contrasts_pdm = {''cond A vs cond B'', {''condA'',''condB''}, [1 -1]};\n' ...
+        'with condition names from the trial table column ''%s'': %s\n'], cond_col_pdm, strjoin(uniq_trial_cond', ', '));
 end
-
-clear cont con
+for cont = 1:size(contrasts_pdm, 1)
+    missing_cond = setdiff(contrasts_pdm{cont, 2}, uniq_trial_cond);
+    if ~isempty(missing_cond)
+        error('\ncontrasts_pdm row %d (%s): no trials of condition(s) %s\n', cont, contrasts_pdm{cont, 1}, strjoin(missing_cond, ', '));
+    end
+    if numel(contrasts_pdm{cont, 2}) ~= numel(contrasts_pdm{cont, 3}) || numel(unique(contrasts_pdm{cont, 3})) < 2
+        error('\ncontrasts_pdm row %d (%s): one X value per condition, at least two distinct\n', cont, contrasts_pdm{cont, 1});
+    end
+end
+contrastnames2include = contrasts_pdm(:, 1)';
+fprintf('\nTreatments X:\n');
+for cont = 1:size(contrasts_pdm, 1)
+    fprintf('  %s: %s\n', contrasts_pdm{cont, 1}, strjoin(cellfun(@(c, x) sprintf('%s = %g', c, x), ...
+        contrasts_pdm{cont, 2}, num2cell(contrasts_pdm{cont, 3}), 'UniformOutput', false), ', '));
+end
+clear cont missing_cond
 
 
 %% CREATE DIRECTORY STRUCTURE TO WRITE RESULTS
@@ -262,11 +310,8 @@ if exist('maskname_pdm','var') && ~isempty(maskname_pdm) && exist(maskname_pdm, 
         end
     mask_string = sprintf('masked with %s', maskname_short);
 
-    pdmmask = fmri_mask_image(maskname_pdm);
-        if any(unique(pdmmask.dat) ~= 1)
-            pdmmask.dat(pdmmask.dat > 0) = 1; % binarize mask if needed
-        end
-    pdmmask = resample_space(pdmmask,fmri_dat); % resample mask space to fmri_data obj space
+    pdmmask = fmri_mask_image(maskname_pdm, 'noverbose');
+    pdmmask = plugin_resample_mask_to_data(pdmmask, fmri_dat, maskname_short); % binary after resampling (v3.0)
     fmri_dat = fmri_dat.apply_mask(pdmmask);
     fmri_dat.mask_descrip = maskname_pdm;
     
@@ -419,7 +464,8 @@ for cont = 1:size(contrastnames2include,2)
     % SET UP
     %-------
     
-    condsincontrast = DAT.conditions(1,idx_contweights2include(cont,:));
+    condsincontrast = contrasts_pdm{cont, 2};
+    xvalsincontrast = contrasts_pdm{cont, 3};
     
     contrastpdmmediationresultsdir = fullfile(pdmmediationresultsdir,contrastnames2include{1,cont});
     
@@ -454,18 +500,19 @@ for cont = 1:size(contrastnames2include,2)
             M_temp = cell(1,size(condsincontrast,2));
             
             for con = 1:size(condsincontrast,2)
-                idx_con = contains(fmri_dat_sub.metadata_table.(cond_identifier_dat_st),condsincontrast{1,con});
+                idx_con = strcmp(cellstr(fmri_dat_sub.metadata_table.(cond_col_pdm)), condsincontrast{con});
                 fmri_dat_sub_con = get_wh_image(fmri_dat_sub,idx_con);
-                Y_temp{con} = fmri_dat_sub_con.metadata_table.(behav_outcome_dat_st);
-                X_temp{con} = fmri_dat_sub_con.metadata_table.cond_id;
-                X_temp{con}(X_temp{con}==max(X_temp{con})) = 1;
-                X_temp{con}(X_temp{con}==min(X_temp{con})) = -1;
+                Y_temp{con} = fmri_dat_sub_con.Y(:);
+                X_temp{con} = repmat(xvalsincontrast(con), sum(idx_con), 1);   % v3.0: X from contrasts_pdm
                 M_temp{con} = fmri_dat_sub_con.dat;
             end
             
             clear idx_con
             
             Y{sub} = cat(1,Y_temp{:});
+            if numel(unique(cat(1,X_temp{:}))) < 2
+                warning('%s has trials of only one level of X for %s', uniq_subject_id{sub}, contrastnames2include{cont});
+            end
             X{sub} = cat(1,X_temp{:});
             M{sub} = cat(2,M_temp{:});
             
@@ -505,9 +552,13 @@ for cont = 1:size(contrastnames2include,2)
         pathcoeffs = [pdmfull.Theta{:}];
         absabpaths = abs(pathcoeffs(5,:));
         idx_localmax = islocalmax(diff(absabpaths));
-        first_localmax = find(idx_localmax);
-        first_localmax = first_localmax(1,1);
-        nPDM2retain = first_localmax;
+        first_localmax = find(idx_localmax, 1);
+        if isempty(first_localmax)
+            nPDM2retain = nPDM;   % v3.0: |ab| has no local maximum
+            fprintf('|ab| path coefficients have no local maximum; retaining all %d PDMs\n', nPDM);
+        else
+            nPDM2retain = first_localmax;
+        end
         
         fprintf('\n\n');
         printhdr('Path coefficients for PDMs to retain');
@@ -525,7 +576,7 @@ for cont = 1:size(contrastnames2include,2)
                 savefilename_pdm = fullfile(behavcontrastpdmmediationresultsdir, ['PDM_results_', myscaling_pdm, '_', maskname_short, '_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', results_suffix, '.mat']);
                 
             else
-                savefilename_pdm = fullfile(behavcontrastpdmmediationresultsdir, ['PDM_results_', myscaling_pdm, '_', maskname_short, '_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', results_suffix, '.mat']);
+                savefilename_pdm = fullfile(behavcontrastpdmmediationresultsdir, ['PDM_results_', myscaling_pdm, '_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', results_suffix, '.mat']);
 
             end
             
@@ -642,8 +693,12 @@ for cont = 1:size(contrastnames2include,2)
         printhdr('Calculating source reconstruction maps');
         fprintf('\n\n');
         
-        if ~exist(fullfile(behavcontrastpdmmediationresultsdir, ['PDM_source_recon_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', maskname_short, '_', results_suffix, '.mat']),'file') || ...
-                ~exist(fullfile(behavcontrastpdmmediationresultsdir, ['PDM_source_recon_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', results_suffix, '.mat']),'file')
+        if exist('maskname_short', 'var')
+            source_recon_file = fullfile(behavcontrastpdmmediationresultsdir, ['PDM_source_recon_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', maskname_short, '_', results_suffix, '.mat']);
+        else
+            source_recon_file = fullfile(behavcontrastpdmmediationresultsdir, ['PDM_source_recon_', behav_outcome_dat_st, '_', contrastnames2include{cont}, '_', results_suffix, '.mat']);
+        end
+        if ~exist(source_recon_file, 'file')
             
             source_obj_cont = cell(1,size(pdm.Wfull,2));
     
@@ -651,11 +706,7 @@ for cont = 1:size(contrastnames2include,2)
 
                 fmri_dat_cont = fmri_dat;
 
-                for con = 1:size(condsincontrast,2)
-                        idx_con(:,con) = contains(fmri_dat_cont.metadata_table.(cond_identifier_dat_st),condsincontrast{1,con});
-                end
-                
-                idx_con = any(idx_con,2);
+                idx_con = ismember(cellstr(fmri_dat_cont.metadata_table.(cond_col_pdm)), condsincontrast);
                 fmri_dat_cont = get_wh_image(fmri_dat_cont,idx_con); % may need to be transposed
 
                 X_source{cont} = fmri_dat_cont;
@@ -768,7 +819,7 @@ for cont = 1:size(contrastnames2include,2)
             fprintf ('\nTable bootstrapped PDM results, contrast: %s, PDM #%s, %s, SCALING: %s\n\n', contrastnames2include{cont}, num2str(comp), mask_string, myscaling_pdm);
             fprintf('FDR q < .05 = p < %3.8f\n', pdm.pThreshold(comp));
 
-            atlas = load_atlas('canlab2023');
+            if exist('atlasname_glm', 'var') && ~isempty(atlasname_glm), atlas = load_atlas(atlasname_glm); else, atlas = load_atlas('canlab2023'); end
             [reg_fdr{comp}, ~, ~ ] = autolabel_regions_using_atlas(reg_fdr{comp},atlas);
             [reg_pos_fdr{comp},reg_neg_fdr{comp},results_table_fdr{comp}] = table(reg_fdr{comp},'k',k_threshold_pdm);
             reg_all_fdr{comp} = [reg_pos_fdr{comp},reg_neg_fdr{comp}];
@@ -780,6 +831,10 @@ for cont = 1:size(contrastnames2include,2)
             fprintf ('\nMontage bootstrapped PDM results, contrast: %s, PDM #%s, %s, SCALING: %s\n\n', contrastnames2include{cont}, num2str(comp), mask_string, myscaling_pdm);
             fprintf('FDR q < .05 = p < %3.8f\n', pdm.pThreshold(comp));
 
+            % an empty region array would dispatch montage() to MATLAB's image montage
+            if isempty(reg_all_fdr{comp})
+                fprintf('no regions of %d voxels or more at FDR q < .05: montage skipped\n', k_threshold_pdm);
+            else
             o2 = montage(reg_all_fdr{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
             o2 = legend(o2);
             o2 = title_montage(o2, whmontage, [contrastnames2include{cont} ' FDR-corrected PDM # ' num2str(comp), ' ', mask_string, ' ', myscaling_pdm]);
@@ -791,6 +846,7 @@ for cont = 1:size(contrastnames2include,2)
                     plugin_save_figure;
                 end
             clear o2, clear figtitle
+            end
 
             % Regioncenters
 
@@ -803,7 +859,7 @@ for cont = 1:size(contrastnames2include,2)
                 % stops being readable - and stops being quick - once there are many.
                 if ~exist('max_regioncenters_montage','var') || isempty(max_regioncenters_montage), max_regioncenters_montage = 21; end
 
-                if numel(reg_pos_fdr{comp}) < max_regioncenters_montage
+                if ~isempty(reg_pos_fdr{comp}) && numel(reg_pos_fdr{comp}) < max_regioncenters_montage
 
                 o2 = montage(reg_pos_fdr{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]},'regioncenters');
 
@@ -817,7 +873,7 @@ for cont = 1:size(contrastnames2include,2)
 
                 else
 
-                    fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(reg_pos_fdr{comp}), max_regioncenters_montage);
+                    if isempty(reg_pos_fdr{comp}), fprintf('\nregioncenters montage skipped: no regions\n\n'); else, fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(reg_pos_fdr{comp}), max_regioncenters_montage); end
 
                 end
 
@@ -827,7 +883,7 @@ for cont = 1:size(contrastnames2include,2)
                 % stops being readable - and stops being quick - once there are many.
                 if ~exist('max_regioncenters_montage','var') || isempty(max_regioncenters_montage), max_regioncenters_montage = 21; end
 
-                if numel(reg_neg_fdr{comp}) < max_regioncenters_montage
+                if ~isempty(reg_neg_fdr{comp}) && numel(reg_neg_fdr{comp}) < max_regioncenters_montage
 
                 o2 = montage(reg_neg_fdr{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]},'regioncenters');
 
@@ -841,7 +897,7 @@ for cont = 1:size(contrastnames2include,2)
 
                 else
 
-                    fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(reg_neg_fdr{comp}), max_regioncenters_montage);
+                    if isempty(reg_neg_fdr{comp}), fprintf('\nregioncenters montage skipped: no regions\n\n'); else, fprintf('\nregioncenters montage skipped: %d regions, at or above the display limit of %d\n\n', numel(reg_neg_fdr{comp}), max_regioncenters_montage); end
 
                 end
 

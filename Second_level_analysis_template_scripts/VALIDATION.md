@@ -15,6 +15,7 @@ Re-derive a number before relying on it for a different design.
 - [Within-person SVM](#within-person-svm)
 - [Between-person SVM](#between-person-svm)
 - [Single-trial regression](#single-trial-regression)
+- [Multivariate mediation](#multivariate-mediation)
 - [Bootstrap and stability selection](#bootstrap-and-stability-selection)
 - [TFCE](#tfce)
 
@@ -168,6 +169,45 @@ in-fold residualisation follows LaBGAScore's `residualizeFold` rules.
 
 ## Single-trial regression
 
+**Defect in `prep_3f` v3.4: trials could be paired with another trial's rating**
+(audit 2026-12-22). Con images were sorted by file name (trial_10 before trial_2) while
+the outcome rows kept their own order; the sanity checks ran `for row = height(...)`, a
+loop over the last row only, so a misalignment passed silently. Also: `source_notes`
+stored `fprintf`'s byte count instead of the text, an `idx_subj_st` typo crashed one
+path, and the vif percentages were never printed. v4.0 identifies each trial by its
+design column (con weight exactly 1 on it), its vif by the regressor name, and its
+outcome by run + condition + onset (± `onset_tolerance_dat_st`), each match required
+exactly once for every trial, else it lists all problems and stops without saving.
+Objects built with v3.x must be rebuilt.
+
+**`prep_3f` v4.0 reference run** (eBPT model_2_singletrial, 2026-12-22): 2925 trials of
+195 subjects matched one-to-one (15 per subject: 5 each of infl_2–4), one subject without
+task data skipped with a warning; 67 trials (2.3%) dropped for vif ≥ 4; 2858 trials ×
+100,059 voxels (62,850 in the GM mask), no missing `group` or baseline values. 6.5 min.
+
+**`c2f` v7.0 reference runs** (same object, lassopcr, 10 outer / 4 inner folds over
+subjects, GM mask, 5000 permutations per scheme; r with permutation p):
+
+| run | trials | outcome | overall | within subject | between subject |
+|---|---|---|---|---|---|
+| s5 | all 195 subjects | `vas_rating` | .084 (.004) | .065 (.001) | .172 (.009) |
+| s5a | all | `vas_rating`, condition partialled out | .059 (.04) | .010 (.32) | .147 (.03) |
+| s5b | all | `vas_rating_minus_baseline` | .059 (.008) | .108 (.0002) | .062 (.17) |
+| s5c | 145 CLBP (`group_subset`) | `vas_rating` | .080 (.010) | .116 (.0002) | .052 (.22) |
+| s5d | 145 CLBP | `vas_rating_minus_baseline` | .108 (.0004) | .150 (.0002) | .104 (.09) |
+
+s5 (5000 subject bootstraps) had no voxel at bootstrap FDR q < .05. Two HC subjects rated
+0 on every trial and are left out of the within-subject r (engine v1.1, below). In the
+50 HC, 25% of trials are rated 0 (0.5% in CLBP); in HC, s5's mean out-of-fold prediction
+was 37.1 on zero and 37.2 on non-zero trials, so the zeros do not drive the signature
+(scratch analysis, `~/claude_work/st/zeros/`). s5c/s5d were run with the eBPT copies' study-specific
+subset; `c2f` v7.1 adds it as `group_subset_mvpa_reg_st`.
+
+**`c2f` v7.1 passes subject IDs instead of indices to the engine.** The engine sorts the
+IDs; the trial table of a `prep_3f` v4.0 object is sorted by subject, so the folds are
+unchanged: on the 24-subject test object predictions and folds were identical (max
+difference 0), and the 195-subject eBPT object's subject order is sorted (2026-12-23).
+
 **Engine equivalence** (`mvpa_st_predictive_model`, 2026-12-22, 24-subject eBPT test
 object, 348 trials × 100,059 voxels): weights and cross-validated predictions equal
 `@predictive_model` `fit`/`predict` with `fit_lassopcr`/`fit_pcr` per fold (~1e-13);
@@ -218,8 +258,42 @@ point.
 - Tree, random-forest, neural-net and GP regressors return no voxel weights, so they
   cannot produce a signature map.
 
-To be repeated on the full object (196 subjects) once `model_2_singletrial` is complete.
+To be repeated on the full 195-subject object.
 Script and outputs: `~/claude_work/st/bench/bench_c2f_algorithms.{m,csv,mat}` (server).
+
+## Multivariate mediation
+
+**Defect in `c2g` up to v2.1: X was constant** (found 2026-12-22). The treatment X was
+recoded inside each condition's block of trials (max → 1, then min → −1); a block holds
+one condition, so every trial became 1 and then −1. Replicated in MATLAB: X = −1 for
+every trial. Every PDM estimated with these versions had a constant treatment and is not
+interpretable. Known study copies with the same lines: erythritol 4a/4b (c2g v1.4).
+v3.0 takes X from `contrasts_pdm` (or the signs of two-condition `DAT.contrasts` rows),
+matches conditions exactly (v2.1's `contains()` matched `infl_2` to `infl_20`), takes Y
+from `fmri_dat.Y`, resamples the mask with `plugin_resample_mask_to_data` and reads the
+v4.0 `subject`/`condition` columns.
+
+**`c2g` v3.0/v3.1 smoke test** (24-subject eBPT test object, 2026-12-22/23): two
+treatments, `infl 4 vs infl 2` ([1 −1]) and `infl 2-3-4 linear` ([−1 0 1]), GM mask,
+100 bootstrap samples, source reconstruction; both ran to the end. The first run crashed
+in `montage([])` (MATLAB's image `montage`) for a PDM without FDR-surviving regions;
+v3.1 skips montage and tables with a message instead.
+
+**`c2h` v1.1 → v1.2** (audit 2026-12-22):
+
+- The number of PDMs: v1.1 passed `nPDM_svd` after `'svd'`, which takes no value, and the
+  toolbox sets nPDM = min(20, B) anyway. DISCOVERIE m2h's results file holds 20 estimated
+  PDMs (Wfull) and 3 bootstrapped, so its reported PDMs 1–3 stand; only the header was
+  wrong. v1.2 names the options for what they do (`ncomp_pdm_bp`, `npdm_boot_pdm_bp`).
+- Shared option names: a2's c2g block (`dobootstrap_pdm = false`) switched c2h's
+  bootstrap off. v1.2's options end in `_pdm_bp`; tested on eBPT model_1 with the c2g block
+  present: the bootstrap ran.
+- Seed: v1.1 set none. With `seed_pdm_bp` a rerun gave identical results (max difference 0).
+
+**`c2h` v1.2 reference run** (eBPT model_1, 2026-12-22): X = group (145 CLBP / 50 HC),
+M = `infl 4 > infl 2`, Y = mean VAS infl_4 − infl_2, raw scaling, GM mask (62,664
+voxels), 5000 bootstraps, 72.7 min. PDM 1–3: ab = 1.62, −1.30, 0.39; 30, 1148 and 372
+voxels at bootstrap FDR q < .05.
 
 ## Bootstrap and stability selection
 

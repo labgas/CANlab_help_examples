@@ -90,11 +90,11 @@ So:
 | `c2_SVM_contrasts_masked.m` | Reports SVM results from `prep_3c_...`; bootstrap and stability selection of the weights for the `predictive_model` engine |
 | `prep_3d_run_SVM_betweenperson_contrasts.m` | Between-person SVM (two groups from `DAT.BETWEENPERSON`) on one contrast or condition image per subject (v9.0, `svm_betweenperson_predictive_model` engine; replaces `prep_3e`); saves results and the all-subject model |
 | `c2b_SVM_betweenperson_contrasts.m` | Reports `prep_3d` results; subject bootstrap and stability selection of the weights; searchlight maps |
-| `prep_3f_create_fmri_data_single_trial_object.m` | Builds an `fmri_data_st` single-trial object from single-trial con images (produced by `LaBGAScore_firstlevel_s2_fit_model.m`), attaching ratings/VIFs metadata |
+| `prep_3f_create_st_object.m` | Builds an `fmri_data_st` single-trial object from single-trial con images (produced by `LaBGAScore_firstlevel_s2_fit_model.m`); v4.0 matches each trial to design column, con, vif and events row explicitly, and adds `subject`/`condition`/`group`/baseline columns |
 | `prep_3g_create_fmri_data_runwise_contrast_object.m` | Builds an `fmri_data_st` object of runwise contrasts from condition betas, attaching runwise phenotype metadata |
-| `c2f_run_MVPA_regression_single_trial.m` | MVPA regression (default PCR) on a continuous outcome, on the single-trial object from `prep_3f_...` |
-| `c2g_run_multivariate_mediation_single_trial.m` | Multivariate mediation (PDM) analysis on a continuous outcome, on the single-trial object from `prep_3f_...` |
-| `c2h_run_multivariate_mediation.m` | Single-level multivariate mediation (PDM) on second-level CONTRAST images: X = group from `DAT.BETWEENPERSON.group`, M = the subject's contrast image, Y = a between-person outcome. The single-level counterpart of `c2g_...`, needing no `prep_` step of its own because contrast images are already part of the standard pipeline |
+| `c2f_run_MVPA_regression_st.m` | Single-trial regression (v7.x, `mvpa_st_predictive_model` engine): nested subject-grouped lasso-PCR/PCR; r overall/within/between with matching permutation nulls; subject bootstrap |
+| `c2g_run_mediation_st.m` | Multilevel (within-person) PDM on the `prep_3f` object; X from `contrasts_pdm` (v3.x) |
+| `c2h_run_mediation_betweenperson.m` | Between-person PDM on second-level CONTRAST images: X = group from `DAT.BETWEENPERSON.group`, M = the subject's contrast image, Y = a between-person outcome. Counterpart of `c2g`, needing no `prep_` step of its own because contrast images are already part of the standard pipeline; options `*_pdm_bp` (v1.2) |
 | `c2i_dice_conjunction.m` | Signed Dice and conjunction of two voxel-wise t-maps over uncorrected, FDR, TFCE-FWE and proportional (top x% \|t\|) thresholds, via `LaBGAScore_dice_conjunction`. `within_groups`: the contrast within each of two groups of one model (cell-means GLM, covariates centred at the whole-sample mean; TFCE per group on covariate-adjusted images); `vs_reference` (v1.2): two groups each against a shared reference group, conjunction only (the shared reference inflates Dice); `two_results`: one image from each of two `prep_3a` results files |
 | `prep_4_apply_signatures_and_save.m` | Applies selected CANlab signature patterns to conditions/contrasts, saves to `DAT.SIG_conditions`/`DAT.SIG_contrasts` |
 | `d_signature_responses_generic.m` | Plots and tests signature responses from `prep_4_...` |
@@ -102,7 +102,7 @@ So:
 | `h_signature_responses_group_diff.m` | Group comparison of signature responses from `prep_4_...`, unadjusted and optionally covariate-adjusted; corrects across the signature family with the methods named in `corrections_i_want` and writes a summary table plus violin panels |
 | `e1_corr_patterns.m` | Pairwise searchlight correlation maps between condition/contrast images (`plugin_searchlight_correlation`, group-mean or within-subject level) |
 
-Minor naming mismatches worth noting in the eventual README (not bugs to fix): `c2g_run_multivariate_mediation_single_trial.m`'s own section header in `a2_set_default_options.m` says "MULTILEVEL_MEDIATION"; `e1_corr_patterns.m`'s internal `%%` title says `e1_corr_patterns_conds.m`.
+Minor naming mismatch worth noting (not a bug to fix): `e1_corr_patterns.m`'s internal `%%` title says `e1_corr_patterns_conds.m`.
 
 ## Script-category convention (background)
 
@@ -127,7 +127,7 @@ Data model shared across all in-scope scripts:
 Several in-scope scripts depend on a separate sibling repo, `LaBGAScore` (local path `/data/master_github_repos/LaBGAScore`; upstream `github.com/labgas/LaBGAScore`), for:
 - Directory setup: `LaBGAScore_prep_s0_define_directories`
 - First-level design options: `LaBGAScore_firstlevel_s1_options_dsgn_struct`
-- Fitting first-level models (source of single-trial con images consumed by `prep_3f_...`): `LaBGAScore_firstlevel_s2_fit_model.m`
+- Fitting first-level models (source of single-trial con images consumed by `prep_3f`): `LaBGAScore_firstlevel_s2_fit_model.m`
 - Atlas/ROI mask generation referenced in `a2_set_default_options.m`: `LaBGAScore_atlas_binary_mask_from_atlas.m`, `LaBGAScore_atlas_rois_from_atlas.m`
 
 - Parallel pool setup before bootstrap/permutation: `LaBGAScore_smart_parallel_pool_setup.m` (called from `c2a_second_level_regression.m`, `c2i_dice_conjunction.m`, `prep_3a_...`, `prep_3c_run_SVMs_on_contrasts_masked.m`)
@@ -140,9 +140,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 23 scripts in README.md's Script reference (4 Group 1 + 19 Group 2, `c2i_dice_conjunction` added 2026-12-16, `prep_3d`/`c2b` 2026-12-22) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1) and the five between-person / shared SVM helpers (`svm_betweenperson_get_data`, `_predictive_model`, `_searchlight`, `svm_linear_path_gram`, `svm_residualize_map`; added 2026-12-22), so 42 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 23 scripts in README.md's Script reference (4 Group 1 + 19 Group 2, `c2i_dice_conjunction` added 2026-12-16, `prep_3d`/`c2b` 2026-12-22) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1) and the five between-person / shared SVM helpers (`svm_betweenperson_get_data`, `_predictive_model`, `_searchlight`, `svm_linear_path_gram`, `svm_residualize_map`; added 2026-12-22) and the single-trial engine `mvpa_st_predictive_model` (added 2026-12-23, with the prep_3f/c2f/c2g/c2h renames), so 43 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`; before that 2026-12-18, after e1 v1.3 and the mask-resampling fix). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-23, after the single-trial/mediation install; before that 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -156,7 +156,7 @@ if ~isempty(st), rmpath(strjoin(st,pathsep)); addpath(strjoin(st,pathsep),'-end'
 
 IDX = LaBGAScore_dep_build_index('excluderoots', {'ExploreASL','osprey_2_9_0'}, 'rebuild', true);
 repo  = '/data/master_github_repos/CANlab_help_examples';
-files = fullfile(repo, <the 35 `path:` entries of the current dependencies.yml>);
+files = fullfile(repo, <the `path:` entries of the current dependencies.yml>);
 LaBGAScore_dep_report(repo, 'index', IDX, 'files', files, ...
     'outdir', fullfile(repo,'Second_level_analysis_template_scripts'), ...
     'reponame', 'CANlab_help_examples (LaBGAS fork)');
@@ -602,6 +602,36 @@ folds, label permutations within folds, TFCE / max-statistic FWE, TFCE FDR),
   Study copies drop `run_` (`..._s10_prep_3d_SVM_betweenperson_contrasts.m`).
 - **TDT script (LaBGAScore `decoding_toolbox`) is legacy**: kept for DISCOVERIE/CFS
   reproducibility; new between-person decoding uses `prep_3d`.
+
+## The single-trial path and mediation (prep_3f v4.0, c2f v7.x, c2g v3.x, c2h v1.2; Dec 2026)
+
+Evidence in `VALIDATION.md` (Single-trial regression, Multivariate mediation). Do not break:
+
+- **prep_3f matches, never sorts.** Each trial = the SPM design column its con image
+  isolates (weight exactly 1); vif by regressor name; outcome by run + condition + onset
+  (± `onset_tolerance_dat_st`). Exactly one match at every step for every trial, else
+  list all problems and stop without saving. v3.4 sorted con names against rows in
+  their own order, and its checks looped over the last row only.
+- **The engine (`mvpa_st_predictive_model`) computes in trial space**: weights and
+  predictions equal `@predictive_model` with `fit_lassopcr`/`fit_pcr` to ~1e-13
+  (`test_mvpa_st_predictive_model.m`, T1–T6; set `test_object_file` first). Folds are
+  grouped by subject at both levels; each fold's decomposition is computed once and reused
+  across permutations (PCA does not see Y). Keep T1–T6 passing after any engine edit.
+- **Only `'lassopcr'` and `'pcr'`**, by decision (benchmark in VALIDATION.md).
+- **Subjects without a within-subject r are left out** of the within mean and of the
+  within/two_level nulls (v1.1); never clip a NaN r (MATLAB `min`/`max` skip NaN).
+- **c2f and c2g always reload `fmri_dat`** (c2f v7.1, c2g v3.1): both change it in place
+  (outcome column, group subset, mask, scaling, z-scored Y). Do not restore the
+  `if ~exist('fmri_dat','var')` guard.
+- **c2f passes subject IDs to the engine**, which sorts them; folds equal the index
+  version only because prep_3f writes the trial table sorted by subject. Keep it sorted.
+- **c2g's X comes only from `contrasts_pdm`** or the signs of two-condition
+  `DAT.contrasts` rows, with exact condition matching. Never recode X inside a
+  condition's block of trials (the v2.1 defect: X constant).
+- **c2h's options never share names with c2g's** (`*_pdm_bp` vs `*_pdm`); a2's c2g block
+  once switched c2h's bootstrap off. PDM runs are seeded (`seed_pdm_bp`).
+- Study copies of c2f before v7.0, prep_3f before v4.0 and c2g before v3.0 are not
+  updated by this repo; their results need the VALIDATION.md warnings.
 
 ## Mask resampling: do not re-introduce `mask.dat(mask.dat < 1) = 0`
 

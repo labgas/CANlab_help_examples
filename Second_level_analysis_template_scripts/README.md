@@ -15,6 +15,7 @@ If you are new to this repo, read this file top to bottom once, then use the [sc
 - [Masks and the data grid](#masks-and-the-data-grid)
 - [`a2_set_default_options.m` and the capitalization convention](#a2_set_default_optionsm-and-the-capitalization-convention)
 - [Multivariate models: shared principles](#multivariate-models-shared-principles)
+- [Multivariate mediation (`c2g` and `c2h`)](#multivariate-mediation-c2g-and-c2h)
 - [TFCE](#tfce)
 - [Site harmonisation with ComBat](#site-harmonisation-with-combat)
 - [Script reference](#script-reference)
@@ -79,7 +80,7 @@ Not every script gets copied into every study's model folder: the 4 Group 1 scri
    - **Between-person SVM (groups):** `prep_3d_run_SVM_betweenperson_contrasts.m` → `c2b_SVM_betweenperson_contrasts.m`
    - **Signatures:** `prep_4_apply_signatures_and_save.m` → `d_signature_responses_generic.m` / `d10_signature_riverplots.m` / `h_signature_responses_group_diff.m`
    - **Searchlight correlation:** `e1_corr_patterns.m` (no `prep_4` dependency)
-   - **Single-trial / runwise MVPA & mediation:** `prep_3f_create_fmri_data_single_trial_object.m` or `prep_3g_create_fmri_data_runwise_contrast_object.m` → `c2f_run_MVPA_regression_single_trial.m` / `c2g_run_multivariate_mediation_single_trial.m`. These additionally require single-trial con images already produced by `LaBGAScore_firstlevel_s2_fit_model.m` (first-level, not part of this repo).
+   - **Single-trial / runwise MVPA & mediation:** `prep_3f_create_st_object.m` or `prep_3g_create_fmri_data_runwise_contrast_object.m` → `c2f_run_MVPA_regression_st.m` / `c2g_run_mediation_st.m`. These additionally require single-trial con images already produced by `LaBGAScore_firstlevel_s2_fit_model.m` (first-level, not part of this repo).
 7. For a script that must run multiple times within the model with different options, add a lettered sequence-number copy (`..._s5a_...`, `..._s5b_...`) rather than duplicating `a2_set_default_options.m`; override only the differing options in that copy's own "SET CUSTOM OPTIONS" section.
 
 You do **not** need to explicitly reload `.mat` files before Group 2 scripts. From `prep_1b` onward (and in every lettered on-demand script), each script contains its own guarded reload — `if ~exist('DAT','var') ... load(...)`, etc. — so it transparently reloads `image_names_and_setup.mat`, `data_objects.mat`/`data_objects_scaled.mat`, and `contrast_data_objects.mat` as needed.
@@ -110,9 +111,9 @@ Because `secondlevel/model_x/results/` is DataLad/git-annex managed, some script
 
 ## Masks and the data grid
 
-A mask (`maskname_glm`, `maskname_svm`, `maskname_pdm`) is brought into the space of
+A mask (`maskname_glm`, `maskname_svm`, `maskname_mvpa_reg_st`, `maskname_pdm`, `maskname_pdm_bp`) is brought into the space of
 the data by `plugin_resample_mask_to_data` (in `core_scripts_to_run_without_modifying/`),
-called by `prep_3a`, `c2a`, `c2h` and `c2i`. It resamples the mask whenever CanlabCore's
+called by `prep_3a`, `c2a`, `prep_3c`, `prep_3d`, `c2f`, `c2g`, `c2h` and `c2i`. It resamples the mask whenever CanlabCore's
 `compare_space` reports a different grid (dimensions or affine, not only voxel size),
 re-binarizes it at >= 0.5, and prints the mask's voxel count in the report. Check that
 count: on data at the mask's own resolution and grid (fmriprep's 2 mm 97x115x97 grid with
@@ -298,17 +299,25 @@ LaBGAScore's TDT script `LaBGAScore_decoding_SVM_between_subjects` is legacy sin
 
 ### Single-trial regression (`prep_3f` → `c2f`)
 
-> `c2f` v7 (engine `mvpa_st_predictive_model`) is being validated; until it is installed
-> the template is v6.2, which uses CanlabCore's `predict()` with folds that are not
-> grouped by subject. This section describes v7.
+> **Rebuild objects made with `prep_3f` before v4.0.** v3.4 paired con images (sorted by
+> name, so trial_10 before trial_2) with outcome rows in their own order, and its checks
+> tested only the last row, so a trial's image could carry another trial's rating.
+> v4.0 matches every trial explicitly and stops on any ambiguity
+> ([details](VALIDATION.md#single-trial-regression)).
 
 - **Question.** Does a brain pattern predict a trial-wise outcome (e.g. a pain rating)
   from single-trial images, and does it do so **within** subjects (trial to trial),
   **between** subjects (subject means), or both? The model is trained on all trials, so
   the two are reported separately.
+- **The object (`prep_3f` v4.0).** One image per trial, from the first level's
+  single-trial con images. The outcome comes from the events files (default) or a
+  phenotype table. `baseline_conds_dat_st` names conditions that are not modelled as
+  single trials (e.g. an implicit baseline): their mean per subject and each trial's
+  outcome minus it become trial-table columns, which `outcome_column_mvpa_reg_st` can
+  then predict instead.
 - **Cross-validation.** `nfolds_mvpa_reg_st` (10) folds over subjects, all trials of a
-  subject in one fold, stratified on group when the object has one; inner folds (4)
-  rebuilt from the training subjects.
+  subject in one fold, balanced on the group column with `holdout_set_method_mvpa_reg_st
+  = 'group'`; inner folds (4) rebuilt from the training subjects.
 - **Model and tuning.** Lasso-PCR (`algorithm_mvpa_reg_st = 'lassopcr'`, tuned path step)
   or PCR (tuned number of components), computed from one trial-by-trial Gram matrix,
   identical to CanlabCore's `fit_lassopcr`/`fit_pcr`. These are the only two: the other
@@ -319,12 +328,18 @@ LaBGAScore's TDT script `LaBGAScore_decoding_SVM_between_subjects` is legacy sin
   fold, so the model predicts the outcome beyond them.
 - **Is it better than chance?** r overall, mean within-subject r (Fisher z, t-test across
   subjects) and r of subject means, each with its own permutation null: trials shuffled
-  within subjects (within), subject means shuffled (between), both (overall).
+  within subjects (within), subject means shuffled (between), both (overall). Subjects
+  without a within-subject r (constant outcome, e.g. all ratings 0) are left out of the
+  within-subject mean and listed by ID.
 - **Which voxels?** `c2f` itself: subject bootstrap of the all-trial model, `'auto'`
   stability selection, source reconstruction.
 - **Searchlight.** None.
+- **Subsets.** `group_subset_mvpa_reg_st` trains and tests on one group only (e.g.
+  patients), with `'onesample'` folds. The object is reloaded from disk on every run,
+  because `c2f` changes it in place (outcome column, mask, scaling, subset).
 - **Key options.** `algorithm_mvpa_reg_st`, `nfolds_mvpa_reg_st`, `covariates_mvpa_reg_st`,
-  `doperm_mvpa_reg_st`, `dobootstrap_mvpa_reg_st`, `maskname_mvpa_reg_st`.
+  `outcome_column_mvpa_reg_st`, `group_subset_mvpa_reg_st`, `doperm_mvpa_reg_st`,
+  `dobootstrap_mvpa_reg_st`, `maskname_mvpa_reg_st`.
 
 ### Reading the bootstrap and stability maps
 
@@ -348,6 +363,30 @@ Do not leave `stab_k_*` at CanlabCore's class default (k = 2000 or 10% of voxels
 π = 0.6): at brain scale that bounds E(V) in the hundreds or thousands, i.e. controls
 nothing.
 
+
+## Multivariate mediation (`c2g` and `c2h`)
+
+Both scripts run CANlab's PDM (`multivariateMediation`, MediationToolbox): which brain
+pattern M mediates the effect of a treatment X on an outcome Y?
+
+| | `c2g_run_mediation_st` | `c2h_run_mediation_betweenperson` |
+|---|---|---|
+| level | within person (multilevel) | between person (single level) |
+| X | the trial's condition, coded by `contrasts_pdm` | group (`DAT.BETWEENPERSON.group`) |
+| M | single-trial image (`prep_3f` object) | the subject's contrast image (`prep_3`) |
+| Y | the trial's outcome (`fmri_dat.Y`) | a between-person variable, `behav_outcome_pdm_bp` |
+| options | `*_pdm` | `*_pdm_bp` (own names since v1.2, so the c2g defaults cannot switch c2h's bootstrap off) |
+
+- **`contrasts_pdm`** defines X, one row per analysis: `{name, {conditions}, [X values]}`,
+  e.g. `{'infl 4 vs infl 2', {'infl_4','infl_2'}, [1 -1]; 'infl 2-3-4 linear',
+  {'infl_2','infl_3','infl_4'}, [-1 0 1]}`. Condition names must match the trial table
+  exactly. Left empty, it takes the rows of `DAT.contrasts` with two weights of opposite
+  sign whose conditions are trial conditions, and errors if there are none.
+- **Rerun PDM results from `c2g` before v3.0.** v2.1 and earlier recoded X inside each
+  condition's block of trials, so X was the same (−1) for every trial and the PDMs
+  estimated nothing interpretable ([details](VALIDATION.md#multivariate-mediation)).
+- **`c2h`** estimates min(20, `ncomp_pdm_bp`) PDMs and bootstraps the first
+  `npdm_boot_pdm_bp` (3), plus the joint PDM; runs are seeded (`seed_pdm_bp`).
 
 ## TFCE
 
@@ -438,11 +477,11 @@ Always copied in alongside Group 1: `prep_2_load_image_data_and_save.m`, `prep_3
 | `c2_SVM_contrasts_masked.m`                          | lettered (`c`) | Reports `prep_3c` results: forced choice, two-choice ROC, cross-classification across contrasts. For the `predictive_model` engine also the weight-map inference: bootstrap of the saved full-data model with whole subjects resampled, and stability selection from the bootstrap weights, saved to `c2_svm_bootstrap_<prep_3c results file>.mat`; searchlight forced choice at TFCE and voxel-level FWE .05 (v9.1), regions saved to `c2_svm_searchlight_regions_<prep_3c results file>.mat`. Atlas-based region labels; uses `LaBGAScore_atlas_binary_mask_from_atlas.m`-generated masks when a custom atlas is specified. | `save_figures_svm`, `q_threshold_svm`, `p_threshold_svm`, `k_threshold_svm`, `atlasname_svm`, `dobootstrap_svm` (+ `boot_n_svm`, `cons2boot_svm`, `boot_seed_svm`), `dostabilityselection_svm` (`'auto'` default, v9.2: only when the bootstrap collapses; + `stab_threshold_svm`, `stab_EV_svm`, `stab_k_svm`), `dosearchlight_svm` (+ `cons2searchlight_svm`) |
 | `prep_3d_run_SVM_betweenperson_contrasts.m`          | `prep_`        | Between-person linear SVM: two groups from `DAT.BETWEENPERSON`, one contrast or condition image per subject (v9.0, replaces the retired `prep_3e`). Stratified, repeated folds; C `'auto'`; class weighting; AUC with DeLong CI; permutation test of the whole procedure; optional in-fold nuisance residualisation, site-defined folds and ridge searchlight; saves the all-subject model for `c2b`. See [Between-person SVM](#between-person-svm-prep_3d--c2b). | `*_svm_between` options |
 | `c2b_SVM_betweenperson_contrasts.m`                  | lettered (`c`) | Reports `prep_3d` results and carries its pattern inference: subject bootstrap of the all-subject model, `'auto'` stability selection, FDR / uncorrected maps, searchlight TFCE / FWE maps with region tables. | `dobootstrap_svm_between`, `boot_n_svm_between`, `dostabilityselection_svm_between`, `q_/p_/k_threshold_svm_between`, `tfce_correction_svm_between` |
-| `prep_3f_create_fmri_data_single_trial_object.m`     | `prep_`        | Builds a single-trial`fmri_data_st` object from single-trial con images produced by `LaBGAScore_firstlevel_s2_fit_model.m`, attaching per-trial ratings and VIF-based outlier flags.                                                                                                                                                                   | `cons2exclude_dat_st`, `behav_outcome_dat_st`, `subj_identifier_dat_st`, `cond_identifier_dat_st`, `group_identifier_dat_st` (optional), `vif_threshold_dat_st`                                                                                                                                                                                                                                                                       |
+| `prep_3f_create_st_object.m`                       | `prep_`        | Builds a single-trial `fmri_data_st` object from the single-trial con images of `LaBGAScore_firstlevel_s2_fit_model.m` (v4.0). Each trial is matched to its design column, con image, vif and outcome row (events.tsv of the same run, condition and onset) with exactly one match required, or the script stops; trials with vif ≥ threshold are dropped. Adds `subject`, `condition`, `group` and optional baseline columns to the trial table, and writes it as `_metadata.tsv`. | `behav_outcome_dat_st`, `ratings_source_dat_st`, `events_filepattern_dat_st`, `events_rating_row_dat_st`, `baseline_conds_dat_st`, `cons2exclude_dat_st`, `group_identifier_dat_st`, `vif_threshold_dat_st`, `onset_tolerance_dat_st` |
 | `prep_3g_create_fmri_data_runwise_contrast_object.m` | `prep_`        | Builds an`fmri_data_st` object of runwise contrasts from condition betas, attaching runwise phenotype metadata read from a CSV in the BIDS subdataset.                                                                                                                                                                                                   | `phenofile_dat_rw`, `cons2include_dat_rw`, `behav_outcome_dat_rw`, `subj_identifier_dat_rw`, `run_included_dat_rw`, `group_identifier_dat_rw` (optional)                                                                                                                                                                                                                                                                              |
-| `c2f_run_MVPA_regression_single_trial.m`             | lettered (`c`) | MVPA regression (default cross-validated PCR) predicting a continuous outcome from the`prep_3f_` single-trial object; optional bootstrapping, permutation testing, and source reconstruction ("structure coefficients").                                                                                                                                 | `ml_method_mvpa_reg_st`, `algorithm_mvpa_reg_st`, `holdout_set_method_mvpa_reg_st`, `nfolds_mvpa_reg_st`, `zscore_outcome_mvpa_reg_st`, `maskname_mvpa_reg_st`, `myscaling_mvpa_reg_st`, `dobootstrap_mvpa_reg_st` (+ boot_n/parallel), `doperm_mvpa_reg_st` (+ perm_n/sidedness), `dosourcerecon_mvpa_reg_st` (+ perm variant), `q_threshold_mvpa_reg_st`, `k_threshold_mvpa_reg_st`, `domultilevel_mvpa_reg_st` (WIP) |
-| `c2g_run_multivariate_mediation_single_trial.m`      | lettered (`c`) | Multivariate (PDM) mediation analysis on a continuous outcome, on the`prep_3f_` single-trial object.                                                                                                                                                                                                                                                     | `save_figures_pdm`, `zscore_outcome_pdm`, `maskname_pdm`, `myscaling_pdm`, `nPDM`, `dobootstrap_pdm` (+ boot_n/k_threshold), `dosourcerecon_pdm`, `dosavepdmstats`                                                                                                                                                                                                                                                                |
-| `c2h_run_multivariate_mediation.m`                   | lettered (`c`) | Single-level multivariate (PDM) mediation on second-level CONTRAST images: does a brain pattern mediate the effect of a between-person X (group, from `DAT.BETWEENPERSON.group`) on a between-person outcome Y? The single-level counterpart of `c2g_`, and unlike `c2g_` it needs no `prep_` step of its own — contrast images are already part of the standard pipeline, so it reads what `prep_3` saved and the design `prep_1b` built. Y is resolved in order from a column of `DAT.BETWEENPERSON.contrasts{c}`, a field of `DAT.BETWEENPERSON`, then `BIDS/phenotype.csv`; the first two are aligned to image order by construction, the third relies on row order. `maskname_pdm` masks the mediator BEFORE the PDM, because the mask defines the feature space the components are estimated in — an analysis decision here, not a display one. | `myscaling_pdm` selects the same object `myscaling_glm` does in `prep_3a`, so the mediation runs on the images its GLM ran on |
+| `c2f_run_MVPA_regression_st.m`                     | lettered (`c`) | Single-trial regression (v7.1, engine `mvpa_st_predictive_model`): nested, subject-grouped lasso-PCR or PCR predicting a trial-wise outcome; r overall, within and between subjects, each with its own permutation null; subject bootstrap with `'auto'` stability selection; source reconstruction. Legacy `fmri_data/predict` kept as `ml_method_mvpa_reg_st = 'predict'`. See [Single-trial regression](#single-trial-regression-prep_3f--c2f). | `algorithm_mvpa_reg_st`, `holdout_set_method_mvpa_reg_st`, `nfolds_mvpa_reg_st`, `covariates_mvpa_reg_st`, `outcome_column_mvpa_reg_st`, `group_subset_mvpa_reg_st`, `doperm_mvpa_reg_st` (+ perm_n), `dobootstrap_mvpa_reg_st` (+ boot_n), `dosourcerecon_mvpa_reg_st`, `maskname_mvpa_reg_st`, `myscaling_mvpa_reg_st` |
+| `c2g_run_mediation_st.m`                           | lettered (`c`) | Multilevel (within-person) multivariate mediation (PDM) on the `prep_3f` single-trial object: X = the trial's condition, coded by `contrasts_pdm`; M = the single-trial image; Y = the trial's outcome (v3.1). See [Multivariate mediation](#multivariate-mediation-c2g-and-c2h). | `contrasts_pdm`, `save_figures_pdm`, `zscore_outcome_pdm`, `maskname_pdm`, `myscaling_pdm`, `nPDM`, `dobootstrap_pdm` (+ boot_n/k_threshold), `dosourcerecon_pdm`, `dosavepdmstats` |
+| `c2h_run_mediation_betweenperson.m`                | lettered (`c`) | Between-person multivariate (PDM) mediation on second-level CONTRAST images: does a brain pattern mediate the effect of a between-person X (group, from `DAT.BETWEENPERSON.group`) on a between-person outcome Y? The between-person counterpart of `c2g`; it needs no `prep_` step of its own, because it reads what `prep_3` saved and the design `prep_1b` built. Y is resolved in order from a column of `DAT.BETWEENPERSON.contrasts{c}`, a field of `DAT.BETWEENPERSON`, then `BIDS/phenotype.csv`; the first two are aligned to image order by construction, the third relies on row order. The mask is applied to the mediator BEFORE the PDM, because it defines the feature space the components are estimated in (v1.2). | `behav_outcome_pdm_bp` (required), `myscaling_pdm_bp` (selects the same object `myscaling_glm` does in `prep_3a`), `maskname_pdm_bp`, `contrasts2include_pdm_bp`, `covs_pdm_bp`, `ncomp_pdm_bp`, `npdm_boot_pdm_bp`, `seed_pdm_bp`, `dobootstrap_pdm_bp` (+ boot_n) |
 | `c2i_dice_conjunction.m`                             | lettered (`c`) | Signed Dice and conjunction of two voxel-wise t-maps over a range of thresholds (uncorrected p, FDR q, TFCE p_FWE and PROPORTIONAL: the top x% of voxels by \|t\| in each map, which removes the dependence of Dice on the two maps' power, e.g. unequal group sizes), via LaBGAScore's `LaBGAScore_dice_conjunction` and CanlabCore's `@statistic_image/conjunction`. Mode `within_groups` fits the contrast within each of two groups of one model, in one cell-means GLM with covariates centred at the WHOLE-SAMPLE mean (so both maps share a reference point), plus a one-sample TFCE per group on covariate-adjusted images; mode `vs_reference` (v1.2) takes two groups each against a shared reference group of one model (e.g. two patient groups vs healthy controls; TFCE per group-vs-reference slope) and reports the CONJUNCTION ONLY, since the shared reference correlates the two maps and inflates Dice; mode `two_results` takes one image from each of two `prep_3a` results files. Dice describes similarity (no p-value); a conjunction voxel is significant, with the same sign, in both maps (conjunction null). Writes `dice_conjunction_<scaling>[_<dc_suffix>].mat`, a Dice CSV per contrast and +1/-1 conjunction NIfTIs. | `atlasname_glm`/`atlas_granularity` label the conjunction region tables as in c2a (since v1.1); `dc_mode`, `dc_cons`, `dc_group_var`/`_levels`/`_labels`, `dc_ref_level`/`dc_ref_label` (vs_reference), `dc_covs`, `dc_results_files`, `dc_image_idx`, `dc_labels`, `dc_p_unc`, `dc_q_fdr`, `dc_p_fwe`, `dc_prop`, `dc_report`, `dc_suffix`, `dc_outdir`; also `myscaling_glm`, `maskname_glm`, `dorobust`, `doTFCE`, `perm_n_tfce`, `tfce_seed`, `tfce_sidedness` |
 | `prep_4_apply_signatures_and_save.m`                 | `prep_`        | Applies selected CANlab signature patterns (e.g. NPS, SIIPS1) to conditions and contrasts via`apply_all_signatures`, saving results into `DAT.SIG_conditions`/`DAT.SIG_contrasts`; computes NPS subregion responses when `nps`/`'all'` is among the selected signatures. Appends to `image_names_and_setup.mat` (`git annex unannex` first). | `myscaling_sigs`, `similarity_metric_sigs`, `keyword_sigs`                                                                                                                                                                                                                                                                                                                                                                                  |
 | `d_signature_responses_generic.m`                    | lettered (`d`) | Plots and tests significance of signature responses from`prep_4_`, for individual signatures or groups, via `plugin_signature_condition_contrast_plot`.                                                                                                                                                                                                | `signatures_to_plot` (shared with `d10`)                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -465,7 +504,7 @@ not what someone remembered to write down. Regenerate both when the documented s
 |---|---|---:|
 | **CanlabCore** | everything — the `fmri_data`/`statistic_image`/`atlas` object model the whole framework is built on | 170 |
 | **LaBGAScore** | directory setup, first-level `DSGN`, atlas/ROI masks, TFCE, parallel pool, region tables — see [below](#the-labgascore-dependency) | 25 |
-| **ooFmriDataObjML** | `prep_3c_run_SVMs_on_contrasts_masked`, `c2f_run_MVPA_regression_single_trial` (only with the legacy `ml_method_svm = 'oofmridataobj'`) | 15 |
+| **ooFmriDataObjML** | `prep_3c_run_SVMs_on_contrasts_masked` (only with the legacy `ml_method_svm = 'oofmridataobj'`); `c2f_run_MVPA_regression_st` only in its legacy `'predict'` branch (`cvpartition2` folds) and the unfinished multilevel branch (v7.0 removed the `'oofmridataobj'` branch) | 15 |
 | **canlab_single_trials** | `prep_2`, `prep_3f`, `prep_3g` — the `fmri_data_st` subclass | 4 |
 | **MediationToolbox** | the two PDM mediation scripts, `c2g_` and `c2h_` | 3 |
 | **SPM12** | `prep_2` (image reading); should be FIRST on the path | 3 |
@@ -490,7 +529,7 @@ Several Group 1/2 scripts call into a separate sibling repo, **LaBGAScore** (loc
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `LaBGAScore_prep_s0_define_directories`        | `a_set_up_paths_always_run_first.m`                                                                 | Defines`rootdir`, `githubrootdir`, `codedir`, `BIDSdir`, `spmrootdir`, etc. for the current study.                                                     |
 | `LaBGAScore_firstlevel_s1_options_dsgn_struct` | `a_set_up_paths_always_run_first.m`                                                                 | Builds the first-level`DSGN` struct (model/condition definitions) this framework reads `DSGN.modeldir`/`DSGN.conditions`/`DSGN.contrastnames` from.      |
-| `LaBGAScore_firstlevel_s2_fit_model.m`         | (upstream of`prep_3f_...`, not called by it)                                                        | Fits first-level models and produces the single-trial con images`prep_3f_create_fmri_data_single_trial_object.m` consumes.                                     |
+| `LaBGAScore_firstlevel_s2_fit_model.m`         | (upstream of `prep_3f`, not called by it)                                                        | Fits first-level models and produces the single-trial con images `prep_3f_create_st_object.m` consumes.                                     |
 | `LaBGAScore_atlas_binary_mask_from_atlas.m`    | referenced by`atlasname_glm`/`atlasname_svm` options in `a2_set_default_options.m`              | Generates custom`.mat` atlas/mask objects (`combined_atlas` variable) usable as `atlasname_glm`/`atlasname_svm`/`e1_corr_patterns.m`'s masking option. |
 | `LaBGAScore_atlas_rois_from_atlas.m`           | referenced by`roi_names`/`roi_modelname`/`roi_set_name` options in `a2_set_default_options.m` | Generates the per-ROI atlas objects `prep_3a` extracts ROI averages from. **Must be run first**, from the superdataset root: `prep_3a` loads `<maskdir>/<roi_modelname>_rois_<roi_set_name>.mat` and does not create it. `roi_modelname` is only a filename prefix — the file is loaded from the maskdir of the model being run, so reusing a set across models means copying the `.mat`. |
 

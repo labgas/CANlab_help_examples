@@ -490,15 +490,20 @@ tfce_correction_svm_between = 'fwe';                               % c2b: 'fwe' 
 atlasname_svm_between = atlasname_svm;                             % c2b: region labels
 
 
-%% PREP_3F_CREATE_FMRI_DATA_SINGLE_TRIAL_OBJECT
+%% PREP_3F_CREATE_ST_OBJECT (prep_3f v4.0)
 % -------------------------------------------------------------------------
 
-cons2exclude_dat_st = {};                                       % default empty                         include all conditions; cell array of condition names to exclude, separated by commas (or blanks)
-behav_outcome_dat_st = 'rating';                                % name of outcome variable in DAT.BEHAVIOR.behavioral_data_table_st
-subj_identifier_dat_st = 'participant_id';                      % name of subject identifier variable in same table
-cond_identifier_dat_st = 'trial_type';                          % name of condition identifier variable in same table
-% group_identifier_dat_st = 'group';                            % name of group identifier variable in same table; leave commented out if you don't have groups
-vif_threshold_dat_st = 4;                                       % variance inflation threshold to exclude trials
+cons2exclude_dat_st = {};                                                       % default empty                         include all single-trial conditions; cell array of condition names to exclude
+behav_outcome_dat_st = 'rating';                                                % outcome column: in the events.tsv files (ratings_source_dat_st = 'events'), or in DAT.BEHAVIOR.behavioral_st_data_table ('phenotype')
+ratings_source_dat_st = 'events';                                               % default 'events'                      'events': BIDS events.tsv per run, trials matched on run + condition + onset; 'phenotype': DAT.BEHAVIOR.behavioral_st_data_table
+events_filepattern_dat_st = '*_events.tsv';                                     % default '*_events.tsv'                events files in the subject's func folder(s), one per run
+events_rating_row_dat_st = 'same';                                              % default 'same'                        the outcome is on the trial's own events row; see the prep_3f header for the alternatives
+baseline_conds_dat_st = {};                                                     % default {}                            conditions not modelled as single trials, e.g. {'baseline'}: adds <outcome>_baseline_mean and <outcome>_minus_baseline per trial
+subj_identifier_dat_st = 'participant_id';                                      % subject id column of DAT.BEHAVIOR.behavioral_data_table
+cond_identifier_dat_st = 'trial_type';                                          % condition column in events.tsv
+% group_identifier_dat_st = 'group';                                            % group column of DAT.BEHAVIOR.behavioral_data_table, added per trial; leave commented out if you don't have groups
+vif_threshold_dat_st = 4;                                                       % default 4                             trials with vif >= this are excluded
+onset_tolerance_dat_st = 0.05;                                                  % default 0.05                          seconds; onset tolerance when matching a regressor to its events row
 
 
 %% PREP_3G_CREATE_FMRI_DATA_RUNWISE_CONTRAST_OBJECT
@@ -512,50 +517,48 @@ run_included_dat_rw = 'run_included';           % name of index variable in phen
 % group_identifier_dat_rw = 'comorbid';           % name of group identifier variable in phenotype file; leave commented out if you don't have groups
 
 
-%% C2F_RUN_MVPA_REGRESSION_SINGLE_TRIAL
+%% C2F_RUN_MVPA_REGRESSION_ST (c2f v7.1)
 % -------------------------------------------------------------------------
 
 % GENERAL OPTIONS
 %----------------
-ml_method_mvpa_reg_st = 'predict';                                              % 'oofmridataobj', or 'predict'
-                                                                                    % 'oofmridataobj':
-                                                                                    % use @bogpetre's object-oriented method
-                                                                                    % https://github.com/canlab/ooFmriDataObjML
-                                                                                    % 'predict':
-                                                                                    % use CANlab's predict function
-                                                                                    % https://github.com/canlab/CanlabCore/blob/master/CanlabCore/%40fmri_data/predict.m
-algorithm_mvpa_reg_st = 'cv_pcr';                                               % default cv_pcr, will be passed into predict function (help fmri_data.predict for options) if ml_method_mvpa_reg_st == 'predict' or adapted if 'oofmridataobj'
-                                                                                    % if ml_method_mvpa_reg_st = 'oofmridataobj', only cv_pls and cv_pcr are implemented in this script for now
-holdout_set_method_mvpa_reg_st = 'onesample';                                   % 'group', or 'onesample'
-                                                                                    % 'group': use DAT.BETWEENPERSON.group or 
-                                                                                        % DAT.BETWEENPERSON.contrasts{c}.group;
-                                                                                        % @lukasvo76: balances holdout sets over groups
-                                                                                    % 'onesample': use subject id only
-                                                                                        % @lukasvo76: no group factor, stratifies by
-                                                                                        % subject (i.e. leave whole subject out)
-nfolds_mvpa_reg_st = 5;                                                         % default 5             number of cross-validation folds for kfold
-zscore_outcome_mvpa_reg_st = false;                                             % default false         zscores behavioral outcome variable (fmri_dat.Y) prior to fitting models
-maskname_mvpa_reg_st = which('gm_mask_canlab2023_coarse_fmriprep20_0_20.nii');  % default use of gray matter mask based on canlab 2023 atlas
+ml_method_mvpa_reg_st = 'predictive_model';                                     % 'predictive_model' (default, mvpa_st_predictive_model engine) or 'predict' (legacy fmri_data/predict, as v6.2)
+algorithm_mvpa_reg_st = 'lassopcr';                                             % engine: 'lassopcr' (default) or 'pcr' (the only two; see VALIDATION.md, Single-trial regression)
+holdout_set_method_mvpa_reg_st = 'onesample';                                   % 'onesample': outer folds over subjects; 'group': also balanced over the trial table's group column. A subject's trials are never split
+nfolds_mvpa_reg_st = 10;                                                        % default 10            outer folds over subjects
+inner_k_mvpa_reg_st = 4;                                                        % default 4             inner folds over the training subjects (tuning)
+grid_mvpa_reg_st = [];                                                          % default [] = engine grid of lasso path steps / numbers of components
+tune_metric_mvpa_reg_st = 'r';                                                  % default 'r'; or 'mse'
+covariates_mvpa_reg_st = {};                                                    % default {}            trial-table columns partialled out inside every fold, e.g. {'condition'} for the stimulus level
+covariate_mode_mvpa_reg_st = 'both';                                            % default 'both' (images and outcome) or 'Y' (outcome only)
+outcome_column_mvpa_reg_st = '';                                                % default '' (fmri_dat.Y); another numeric trial-table column as outcome, e.g. '<outcome>_minus_baseline'
+group_subset_mvpa_reg_st = [];                                                  % default [] (all trials); a value of the group column: keep only that group's trials (use 'onesample' folds)
+cv_seed_mvpa_reg_st = 20261222;                                                 % seed of the folds
+zscore_outcome_mvpa_reg_st = false;                                             % default false         z-scores the outcome over all trials prior to fitting
+maskname_mvpa_reg_st = which('gm_mask_canlab2023_coarse_fmriprep20_0_20.nii');  % default gray matter mask based on canlab 2023 atlas; resampled to the data without erosion
 myscaling_mvpa_reg_st = 'raw';                                                  % 'raw', 'centerimages', 'zscoreimages', 'l2normimages', 'zscorevoxels'
 
 % STATISTICS AND RESULTS VISUALIZATION OPTIONS
 %---------------------------------------------
-dobootstrap_mvpa_reg_st = false;                                                % default false                     bootstrapping; takes a lot of time, hence only use true for final analysis, since this takes a lot of time, especially if boot_n is set to 10k samples
-    boot_n_mvpa_reg_st = 5000;                                                      % default 5000                      number of bootstrap samples, reduce number for quick results, increase to 10k for publication
-    parallelstr_mvpa_reg_st = 'noparallel';                                         % default 'noparallel'              'parallel', use parallel processing for bootstrapping, which is faster, but sometimes fails due to memory issues
-doperm_mvpa_reg_st = false;                                                     % default false                     permutation testing; takes a very long time despite implementation of parfor loop
-    perm_n_mvpa_reg_st = 5000;                                                      % default 5000                      number of permutations, reduce number for quick results, increase to 10k for publication
-    perm_sidedness = 'both';                                                        % default both                      tails for permutation test, 'both','smaller', or 'larger'
-dosourcerecon_mvpa_reg_st = false;                                              % default false                     source reconstruction/"structure coefficients", i.e. regressing each voxel's activity onto yhat - see Haufe et al NeuroImage 2014
-    dosourcerecon_perm_mvpa_reg_st = false;                                         % default false                     permutation testing on source recon images; takes a very long time despite implementation of parfor loop
-q_threshold_mvpa_reg_st = .05;                                                  % default .05                       threshold for FDR-corrected display items
-k_threshold_mvpa_reg_st = 50;                                                   % default 10                        extent threshold for FDR-corrected display items 
-dosavemvparegstats = true;                                                      % see saving options above
+doperm_mvpa_reg_st = false;                                                     % default false         permutation test of the whole nested procedure; minutes with the engine
+    perm_n_mvpa_reg_st = 5000;                                                  % permutations per scheme; 1000 for a quick look, 5000 for publication
+    perm_schemes_mvpa_reg_st = {'two_level','within','between'};                % overall r, within-subject r, between-subject r
+    perm_seed_mvpa_reg_st = 20261223;                                           %
+dobootstrap_mvpa_reg_st = false;                                                % default false         bootstrap of the voxel weights, resampling subjects; most of the run time
+    boot_n_mvpa_reg_st = 5000;                                                  %
+    boot_seed_mvpa_reg_st = 20261224;                                           %
+    dostabilityselection_mvpa_reg_st = 'auto';                                  % 'auto': shown when > 50% of voxels sit at the bootstrap p floor; true/false force it
+dosourcerecon_mvpa_reg_st = false;                                              % source reconstruction / structure coefficients (Haufe et al. 2014)
+q_threshold_mvpa_reg_st = .05;                                                  % FDR threshold for display items
+p_threshold_mvpa_reg_st = .005;                                                 % uncorrected threshold for display items
+k_threshold_mvpa_reg_st = 50;                                                   % extent threshold for display items
+save_figures_mvpa_reg_st = false;                                               %
+dosavemvparegstats = true;                                                      % save statistics and weight map objects
 
-domultilevel_mvpa_reg_st = false;                                               % default false; fits multilevel mvpa models - WORK IN PROGRESS
+domultilevel_mvpa_reg_st = false;                                               % legacy multilevel models, 'predict' only - WORK IN PROGRESS
 
 
-%% C2G_RUN_MULTIVARIATE_MEDIATION_SINGLE_TRIAL
+%% C2G_RUN_MEDIATION_ST (c2g v3.1)
 % -------------------------------------------------------------------------
 
 % GENERAL OPTIONS
@@ -565,6 +568,8 @@ save_figures_pdm = false;                                                       
 zscore_outcome_pdm = false;                                                     % default false                     zscores behavioral outcome variable (fmri_dat.Y) prior to fitting models
 maskname_pdm = which('gm_mask_canlab2023_coarse_fmriprep20_0_20.nii');          % default use of gray matter mask based on canlab 2023 atlas
 myscaling_pdm = 'raw';                                                          % 'raw', 'centerimages', 'zscoreimages', 'l2normimages', 'zscorevoxels'
+contrasts_pdm = [];                                                             % default []: two-condition contrasts from DAT.contrasts; or one row per treatment X, {name, {conditions}, [X values]}, e.g.
+                                                                                %   {'cond A vs cond B', {'condA','condB'}, [1 -1]; 'A-B-C linear', {'condA','condB','condC'}, [-1 0 1]}
 
 % STATISTICS AND RESULTS VISUALIZATION OPTIONS
 %---------------------------------------------
@@ -574,6 +579,25 @@ dobootstrap_pdm = false;                                                        
     k_threshold_pdm = 50;                                                           % default 10                        extent threshold for bootstrapped fdr-corrected results
 dosourcerecon_pdm = false;                                                      % default false                     source reconstruction/"structure coefficients", i.e. regressing each voxel's activity onto yhat - see Haufe et al NeuroImage 2014
 dosavepdmstats = true;                                                          % see saving options above
+
+
+%% C2H_RUN_MEDIATION_BETWEENPERSON (c2h v1.2)
+% -------------------------------------------------------------------------
+% X = group (DAT.BETWEENPERSON.group), M = the subject's contrast image, Y = a between-person outcome.
+% Own option names (_pdm_bp), so a study can run c2g and c2h with different settings.
+
+behav_outcome_pdm_bp = '';                                                      % REQUIRED in the study copy: Y, from DAT.BETWEENPERSON.contrasts{c}, DAT.BETWEENPERSON, or BIDS/phenotype.csv (see the c2h header)
+myscaling_pdm_bp = 'scaled';                                                    % 'raw', 'scaled' or 'scaled_contrasts'; match myscaling_glm, so the PDM runs on the images the GLM ran on
+maskname_pdm_bp = maskname_glm;                                                 % the mediator is masked BEFORE the PDM: the mask defines the feature space
+contrasts2include_pdm_bp = [];                                                  % default [] = every contrast in DAT.contrasts
+covs_pdm_bp = {};                                                               % DAT.BETWEENPERSON.contrasts{c} columns partialled out of the mediator
+resid_outcome_pdm_bp = false;                                                   % also residualize Y on covs_pdm_bp
+ncomp_pdm_bp = 20;                                                              % SVD components of the mediator retained; min(20, ncomp) PDMs estimated
+npdm_boot_pdm_bp = 3;                                                           % the first PDMs bootstrapped and reported
+seed_pdm_bp = 20261222;                                                         % random seed set before each contrast's PDM and bootstrap
+dobootstrap_pdm_bp = true;                                                      % bootstrap the PDMs and the joint PDM
+    boot_n_pdm_bp = 5000;                                                       % >= 5000 for publication
+dosavepdmstats_bp = true;                                                       %
 
 
 %% PREP_4_APPLY_SIGNATURES_AND_SAVE & H_SIGNATURE_RESPONSES_GROUP_DIFF
