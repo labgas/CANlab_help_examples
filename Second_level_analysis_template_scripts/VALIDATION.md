@@ -18,6 +18,8 @@ Re-derive a number before relying on it for a different design.
 - [Multivariate mediation](#multivariate-mediation)
 - [Bootstrap and stability selection](#bootstrap-and-stability-selection)
 - [TFCE](#tfce)
+- [Signature responses (`d` and `h`)](#signature-responses-d-and-h)
+- [Figures](#figures)
 
 ## MVPA on a covariate
 
@@ -194,14 +196,36 @@ subjects, GM mask, 5000 permutations per scheme; r with permutation p):
 | s5a | all | `vas_rating`, condition partialled out | .059 (.04) | .010 (.32) | .147 (.03) |
 | s5b | all | `vas_rating_minus_baseline` | .059 (.008) | .108 (.0002) | .062 (.17) |
 | s5c | 145 CLBP (`group_subset`) | `vas_rating` | .080 (.010) | .116 (.0002) | .052 (.22) |
-| s5d | 145 CLBP | `vas_rating_minus_baseline` | .108 (.0004) | .150 (.0002) | .104 (.09) |
+| s5d | 145 CLBP | `vas_rating`, condition partialled out | .045 (.11) | .016 (.27) | .076 (.20) |
+| s5e | 145 CLBP | `vas_rating_minus_baseline` | .108 (.0004) | .150 (.0002) | .104 (.09) |
 
-s5 (5000 subject bootstraps) had no voxel at bootstrap FDR q < .05. Two HC subjects rated
+None of the six runs has a voxel at bootstrap FDR q < .05 (5000 subject bootstraps each;
+smallest voxel p .003–.02), so none has a stable weight map; stability selection was not
+shown ('auto') in any. Two HC subjects rated
 0 on every trial and are left out of the within-subject r (engine v1.1, below). In the
 50 HC, 25% of trials are rated 0 (0.5% in CLBP); in HC, s5's mean out-of-fold prediction
 was 37.1 on zero and 37.2 on non-zero trials, so the zeros do not drive the signature
-(scratch analysis, `~/claude_work/st/zeros/`). s5c/s5d were run with the eBPT copies' study-specific
+(scratch analysis, `~/claude_work/st/zeros/`). s5c–s5e (the CLBP-only mirror of s5, s5a, s5b) were run with the eBPT copies' study-specific
 subset; `c2f` v7.1 adds it as `group_subset_mvpa_reg_st`.
+
+**`c2f` v7.2: the observed-versus-predicted plot's slope test.** Below the plot,
+`line_plot_multisubject` prints a test of the mean per-subject slope of predicted on
+observed rating. On s5 it read b = 0.41, t(192) = 0.87, p = .38, against c2f's own
+within-subject test (mean Fisher z .065, t(192) = 2.75, p = .0065; permutation p .001).
+Recomputed from the saved predictions: one subject with rating SD 0.13 (median 12.5)
+has slope 87.9; the median slope is 0.05, 111 of 193 slopes are positive (sign test
+p = .04, Wilcoxon p = .026). Its overall (.08), mean within (.06) and between (.17) r
+agree with c2f's. v7.2 passes `'exclude_low_range_X'` (drops subjects whose observed
+range is below the group's 5th percentile from the slope test only; on s5: 9 subjects,
+b = 0.056, t(185) = 1.88, p = .061) and prints that the Fisher-z test is the primary one.
+
+**`prep_3f` v4.1: the vif plots.** The v4.0 report's vif plots looked like "all vifs are
+zero". They plotted all 2925 trials on a linear axis, and one vif is 70,572 (sub-9012,
+infl_3 trial 4), so every other trial sat on the zero line. The values were right
+(median 2.29; the 2858 kept trials 1.6–3.99). Of the 67 excluded, 61 lie between 4 and
+6; 34 are the first trial of infl_2 or infl_4; 22 are from the 50 HC. v4.1 plots on a
+log axis with the excluded trials in red, lists the ten highest vifs, and reprints the
+trial counts after the exclusion (v4.0 printed them only before it).
 
 **`c2f` v7.1 passes subject IDs instead of indices to the engine.** The engine sorts the
 IDs; the trial table of a `prep_3f` v4.0 object is sorted by subject, so the folds are
@@ -328,3 +352,38 @@ E(V) ≤ 3133 here; for MVPA on a covariate at p ≈ 149k the class defaults (k 
 - **Extent thresholds.** In one analysis `k >= 50` removed all 42 surviving TFCE voxels;
   in another, four clusters held 91.5% of the surviving voxels and the fifth had 29.
 - **Sign** (2026-12-17): before, every two-sided TFCE cluster was listed as positive.
+
+## Signature responses (`d` and `h`)
+
+**`h` v1.2 equals v1.1** (eBPT model_1 s14, 2026-12-23): v1.1 and v1.2 run on the same
+DAT (cosine similarity, raw; NPS, SIIPS, Rejection, GSR, Heart and the five MPA2 maps;
+CLBP 145 vs CON 50; 6 contrasts) wrote identical `.csv` tables (6 × 10 rows × 19
+columns) and an identical `.mat` (`SIGSUM` incl. UserData, `sig_fdr`). Only the figures
+changed: v1.1 drew the violins in test order and labelled and marked them in the
+table's p order, so a label could sit on another signature's data; v1.2 orders the
+data like the table and prints underscores in signature names literally. One family
+survives correction: SIIPS, infl 3 > infl 2, CLBP > CON, d = 0.49, p = .0036,
+q_BH = .036.
+
+**`d` v2.0 reference run** (eBPT model_1 s13, same DAT, group as covariate): the
+adjusted test reproduces `barplot_columns(..., 'covs', group, 'wh_reg', 0)` to its
+printed precision (NPS: t = −5.822 for infl 2 > baseline and p = .035882 for infl 3 >
+baseline in both). NPS rises with inflation (infl 4 − infl 2: +.041, t = 7.36;
+q_BH < .05 in every within-subject contrast), SIIPS likewise from infl 3; the infl 4 >
+baseline condition has no signature at q_BH < .05. Its first run placed every table
+and figure under the report's last heading: in R2021a `publish()` moves the output of a
+cell that calls a script-local function to the end (reproduced with a three-cell test
+script; `h` happens not to trigger it). v2.0 has no local functions; the rerun's tables
+are byte-identical and in place.
+
+## Figures
+
+**The overlapping montages were a template bug, not a headless artefact** (2026-12-23).
+CanlabCore's default `'compact'` montage draws into the current figure. Published
+headless (`-nodisplay`): a histogram, then `montage(r)` drew the brain over the
+histogram; with `figure;` before the montage, two clean figures and no blank one. The
+eBPT model_1 s8–s11 reports showed it (permutation histogram, ROC curve, regioncenters
+figure); the model_2 c2f reports did not, because their bootstrap maps were empty and
+the montage call was never reached. `'regioncenters'` opens its own tagged figure
+(`create_figure('fmridisplay_regioncenters')`); `'multirow'` too.
+

@@ -123,11 +123,9 @@
 % fields if set, both defined in prep_1b_prep_behavioral_data.m. Continuous
 % grouping variables are binarized via median split.
 %
-% Unlike other Group 2 scripts, this script does not call
-% a_set_up_paths_always_run_first or reload DAT/DATA_OBJ from saved .mat
-% files itself; it assumes these are already in the workspace from a
-% previous script run earlier in the same MATLAB session (e.g.
-% prep_4_apply_signatures_and_save.m).
+% Like the other Group 2 scripts, it calls the path setup and reloads DAT
+% from image_names_and_setup.mat when DAT.SIG_contrasts is not in the
+% workspace (see LOAD PATHS AND DATA IF NEEDED below).
 %
 % -------------------------------------------------------------------------
 %
@@ -137,9 +135,17 @@
 %
 % -------------------------------------------------------------------------
 %
-% h_signature_responses_group_diff.m       v1.1
+% h_signature_responses_group_diff.m       v1.2
 %
-% last modified: 2026/08/13
+% last modified: 2026/12/23
+%
+% v1.2  The correction columns and the violin panels come from
+%       plugin_signature_family_correct and plugin_signature_family_violin,
+%       shared with d_signature_responses_generic v2.0. The csv/mat output is
+%       unchanged (checked on proj_eBPT_Yoni model_1, 2026-12-23). Fixed: the
+%       violins took their data in test order but their labels and marks from
+%       the table sorted by p, so a label could sit on another signature's
+%       data. Dead code that computed three unused correction columns removed.
 
 
 % NOTE ON ORDER: the path/data block MUST come before the user options below.
@@ -292,7 +298,7 @@ subsets_i_want = {'NPS','SIIPS','PINES','GSR','Heart','FM_pain'};
 % 'BH'          Benjamini-Hochberg linear step-up                    FDR
 % 'Storey'      Storey q-values via LaBGAScore_Storey_FDR, at the
 %               function's OWN default - DECREASESLOPE since 2026-10-01,
-%               previously the SAS spline. NOT pinned here; see corr_defs  FDR
+%               previously the SAS spline. NOT pinned here; see plugin_signature_family_correct  FDR
 % 'adaptiveFDR' Benjamini & Hochberg (2000) adaptive step-up, m0 by
 %               lowest slope (SAS ADAPTIVEFDR default)               FDR
 % 'BKY'         Benjamini, Krieger & Yekutieli (2006) two-stage      FDR
@@ -800,72 +806,18 @@ if ~isempty(sig_fdr)
         pa  = [sig_fdr(sel).p_adj]';
 
         % same correction as the section above, recomputed here so the table is
-        % self-contained and cannot silently disagree with the printout
-        % Corrections requested in corrections_i_want. Each is computed by
-        % LaBGAScore_Storey_FDR under a different 'method', so the table cannot
-        % drift from the function: there is one implementation, selected here.
-        corr_defs = { 'BH',          'bh',             'q_BH'
-                      'Storey',      '',               'q_Storey'   % '' = follow
-                                   % LaBGAScore_Storey_FDR's OWN default. Pinning this to 'sas' meant the
-                                   % q_Storey column kept using the SAS spline after the default changed to
-                                   % DECREASESLOPE on 2026-10-01, so every signature table in every study
-                                   % silently kept the superseded estimator - and refreshing the script from
-                                   % this template did not help, because the pin was HERE. Use 'sas'
-                                   % explicitly only when reproducing a SAS run is the point.
-                      'adaptiveFDR', 'adaptivefdr',    'q_adaptiveFDR'
-                      'BKY',         'bky',            'q_BKY'
-                      'holmSidak',   'stepdown_sidak', 'p_holmSidak' };
-        unknown_corr = setdiff(corrections_i_want, corr_defs(:,1));
-        if ~isempty(unknown_corr)
-            error('unknown entry in corrections_i_want: %s. Valid: %s', ...
-                strjoin(unknown_corr, ', '), strjoin(corr_defs(:,1)', ', '));
-        end
-        wh_corr = find(ismember(corr_defs(:,1), corrections_i_want));
-
-        ok_u   = ~isnan(pu);
-        corr_u = cell(numel(wh_corr),1);
-        for z = 1:numel(wh_corr)
-            v = nan(size(pu));
-            margs = {};
-            if ~isempty(corr_defs{wh_corr(z),2}), margs = {'method', corr_defs{wh_corr(z),2}}; end
-            v(ok_u) = LaBGAScore_Storey_FDR(pu(ok_u), margs{:}, 'verbose', false);
-            corr_u{z} = v(:);
-        end
-
-        % pi0 and its verdict are Storey-specific; only meaningful if asked for
-        if ismember('Storey', corrections_i_want)
-            [~, pi0_u, info_u] = LaBGAScore_Storey_FDR(pu(ok_u));
-        else
-            pi0_u = NaN; info_u = struct('reliable', true);
-        end
-
-        % Additional corrections, so the table shows what the choice of method
-        % is actually worth rather than resting on one of them. At the panel
-        % sizes here Storey's pi0 is estimated from a handful of tests and is
-        % biased low, which makes q_Storey the most permissive column by some
-        % margin; the two adaptive FDR procedures are biased conservative, and
-        % Holm-Sidak controls FWER rather than FDR so it is stricter again and
-        % is NOT comparable with the q columns.
-        qau = nan(size(pu)); qku = nan(size(pu)); qhu = nan(size(pu));
-        qau(~isnan(pu)) = LaBGAScore_Storey_FDR(pu(~isnan(pu)), 'method', 'adaptivefdr',    'verbose', false);
-        qku(~isnan(pu)) = LaBGAScore_Storey_FDR(pu(~isnan(pu)), 'method', 'bky',            'verbose', false);
-        qhu(~isnan(pu)) = LaBGAScore_Storey_FDR(pu(~isnan(pu)), 'method', 'stepdown_sidak', 'verbose', false);
+        % self-contained and cannot silently disagree with the printout.
+        % Corrections requested in corrections_i_want, as table columns, from
+        % plugin_signature_family_correct (v1.2): d_signature_responses_generic
+        % uses the same function, so the two reports cannot drift apart. Its
+        % header documents the methods and why q_Storey is not pinned to 'sas'.
+        % pi0 and its verdict are Storey-specific; NaN/reliable unless asked for.
+        [Cu, pi0_u, info_u] = plugin_signature_family_correct(pu, corrections_i_want, '_unadj');
 
         use_adj = ~isempty(adjust_for_covs) && any(~isnan(pa));
-        corr_a  = cell(numel(wh_corr),1);
-        pi0_a   = NaN; info_a = struct('reliable', true);
+        Ca = table(); pi0_a = NaN; info_a = struct('reliable', true);
         if use_adj
-            ok_a = ~isnan(pa);
-            for z = 1:numel(wh_corr)
-                v = nan(size(pa));
-                margs = {};
-                if ~isempty(corr_defs{wh_corr(z),2}), margs = {'method', corr_defs{wh_corr(z),2}}; end
-                v(ok_a) = LaBGAScore_Storey_FDR(pa(ok_a), margs{:}, 'verbose', false);
-                corr_a{z} = v(:);
-            end
-            if ismember('Storey', corrections_i_want)
-                [~, pi0_a, info_a] = LaBGAScore_Storey_FDR(pa(ok_a));
-            end
+            [Ca, pi0_a, info_a] = plugin_signature_family_correct(pa, corrections_i_want, '_adj');
         end
 
         n = numel(sel);
@@ -901,10 +853,9 @@ if ~isempty(sig_fdr)
                 'VariableNames', {'signature','n_g1','n_g2','mean_g1','sd_g1','mean_g2','sd_g2', ...
                                   'diff_unadj','t_unadj','cohens_d','p_unadj'});
         end
-        corr_cols_u = cell(numel(wh_corr),1);
-        for z = 1:numel(wh_corr)
-            corr_cols_u{z} = [corr_defs{wh_corr(z),3} '_unadj'];
-            T.(corr_cols_u{z}) = corr_u{z};
+        corr_cols_u = Cu.Properties.VariableNames';
+        for z = 1:numel(corr_cols_u)
+            T.(corr_cols_u{z}) = Cu.(corr_cols_u{z});
         end
         % The Storey diagnostics travel WITH the q column, as columns, the way
         % prep_3a's roi table carries storey_reliable and pi0. They were already
@@ -926,10 +877,9 @@ if ~isempty(sig_fdr)
         end
         corr_cols_a = {};
         if use_adj
-            corr_cols_a = cell(numel(wh_corr),1);
-            for z = 1:numel(wh_corr)
-                corr_cols_a{z} = [corr_defs{wh_corr(z),3} '_adj'];
-                T.(corr_cols_a{z}) = corr_a{z};
+            corr_cols_a = Ca.Properties.VariableNames';
+            for z = 1:numel(corr_cols_a)
+                T.(corr_cols_a{z}) = Ca.(corr_cols_a{z});
             end
         end
         T = sortrows(T, 'p_unadj');
@@ -954,7 +904,7 @@ if ~isempty(sig_fdr)
         fprintf('\n\n');
         % full table is wide; print the requested corrections compactly too
         disp(T);
-        fprintf('\n  corrections side by side (unadjusted), %d method(s):\n', numel(wh_corr));
+        fprintf('\n  corrections side by side (unadjusted), %d method(s):\n', numel(corr_cols_u));
         disp(T(:, [{'signature','p_unadj'}, corr_cols_u(:)']));
 
         if ~info_u.reliable
@@ -976,6 +926,10 @@ if ~isempty(sig_fdr)
         % Two figures rather than one, because the adjusted values are on the
         % same scale but are not the observed data: overlaying them would
         % invite reading the covariate-removed spread as raw variability.
+        % T is sorted by p_unadj; the data are taken in the SAME order, so each
+        % label and mark sits on its own signature's data. h v1.1 took the data
+        % in sig_fdr order and the labels and marks from the sorted table.
+        [~, ord_T] = ismember(T.signature, nms);
         variants = {'unadjusted'};
         if use_adj && ~isempty(sig_fdr(sel(1)).y1_adj), variants{end+1} = 'adjusted'; end
 
@@ -985,68 +939,33 @@ if ~isempty(sig_fdr)
 
             Y1 = cell(1,n); Y2 = cell(1,n); keep = true(1,n);
             for k = 1:n
+                rk = sel(ord_T(k));
                 if isadj
-                    Y1{k} = sig_fdr(sel(k)).y1_adj(:); Y2{k} = sig_fdr(sel(k)).y2_adj(:);
+                    Y1{k} = sig_fdr(rk).y1_adj(:); Y2{k} = sig_fdr(rk).y2_adj(:);
                 else
-                    Y1{k} = sig_fdr(sel(k)).y1(:);     Y2{k} = sig_fdr(sel(k)).y2(:);
+                    Y1{k} = sig_fdr(rk).y1(:);     Y2{k} = sig_fdr(rk).y2(:);
                 end
                 keep(k) = ~isempty(Y1{k}) && ~isempty(Y2{k});
             end
             if ~any(keep), continue, end
-            Y1 = Y1(keep); Y2 = Y2(keep);
-            labs = T.signature(keep);
-            nk = numel(Y1);
 
-            figttl = sprintf('signature group diffs %s %s %s', simnames{1}, variants{vv}, contrasts_done{cc});
-            fh_v = create_figure(figttl);
-
-            xg1 = (1:3:3*nk); xg2 = xg1 + 1;
-
-            violinplot(Y1, 'x', xg1, 'facecolor', groupcolors{1}, 'edgecolor', 'none', ...
-                       'facealpha', 0.45, 'mc', 'k', 'medc', [.3 .3 .3], 'pointsize', 8, 'plotlegend', 0);
-            violinplot(Y2, 'x', xg2, 'facecolor', groupcolors{2}, 'edgecolor', 'none', ...
-                       'facealpha', 0.45, 'mc', 'k', 'medc', [.3 .3 .3], 'pointsize', 8, 'plotlegend', 0);
-
-            % Pad the x-axis. Without this the first violin sits exactly on the
-            % axis line at x = 1 and is clipped by it, which reads as a missing
-            % group rather than as a clipped one.
-            xlim([min(xg1) - 1.5, max(xg2) + 1.5]);
-
-            set(gca, 'XTick', xg1 + 0.5, 'XTickLabel', labs, 'XTickLabelRotation', 45);
             if isadj
-                ylabel(sprintf('cosine similarity, adjusted for %s', strjoin(adjust_for_covs, ', ')));
+                sfx  = '_adj';
+                ylab = sprintf('cosine similarity, adjusted for %s', strjoin(adjust_for_covs, ', '));
             else
-                ylabel(sprintf('cosine similarity (%s)', scalenames{1}));
+                sfx  = '_unadj';
+                ylab = sprintf('cosine similarity (%s)', scalenames{1});
             end
-            title(sprintf('%s: %s vs %s (%s)', contrasts_done{cc}, groupnames{1}, groupnames{2}, variants{vv}), 'FontSize', 14);
-            yline(0, ':', 'Color', [.5 .5 .5]);
 
-            % Significance marks come from the matching column, so each figure
-            % is annotated with its own test rather than the other one's.
-            yl = ylim; ytxt = yl(2) - 0.03*range(yl);
-            Tk = T(keep,:);
-            for k = 1:nk
-                % ** marks whichever correction is the headline one for this
-                % run: Storey if requested, else BH, else the first requested
-                % method. Hard-coding q_Storey here would error whenever the
-                % user switches it off in corrections_i_want.
-                if isadj, sfx = '_adj'; praw = Tk.p_adj(k); else, sfx = '_unadj'; praw = Tk.p_unadj(k); end
-                star = '';
-                for cand = {'q_Storey','q_BH','q_adaptiveFDR','q_BKY','p_holmSidak'}
-                    cn = [cand{1} sfx];
-                    if ismember(cn, Tk.Properties.VariableNames)
-                        if Tk.(cn)(k) < .05, star = '**'; end
-                        break
-                    end
-                end
-                if isempty(star) && praw < .05, star = '*'; end
-                if ~isempty(star)
-                    text(xg1(k)+0.5, ytxt, star, 'HorizontalAlignment','center', 'FontSize', 16);
-                end
-            end
-            xlabel(sprintf('* p < .05   ** q_{Storey} < .05   (%s)', variants{vv}), 'Interpreter', 'tex');
-
-            plugin_set_figure_size('fig', fh_v);
+            % Marks come from the matching column, so each figure is annotated
+            % with its own test: ** the headline correction (q_Storey if
+            % requested, else the next in plugin_signature_family_violin's list)
+            % < .05, * raw p < .05.
+            fh_v = plugin_signature_family_violin(Y1(keep), Y2(keep), T.signature(keep), T(keep,:), ...
+                'suffix', sfx, 'colors', groupcolors, ...
+                'figtitle', sprintf('signature group diffs %s %s %s', simnames{1}, variants{vv}, contrasts_done{cc}), ...
+                'title', sprintf('%s: %s vs %s (%s)', contrasts_done{cc}, groupnames{1}, groupnames{2}, variants{vv}), ...
+                'ylabel', ylab, 'variant', variants{vv});
             drawnow, snapnow
 
         end
@@ -1137,16 +1056,13 @@ if do_nps_subregions && ~isequal(sig_test_type,'continuous') && isfield(DAT, 'NP
             % Subregions use corrections_i_want_subregions, NOT the list used
             % for the two-signature table above: 7-8 regions is a family where
             % an FDR is meaningful, two signatures is not.
-            wh_sub = find(ismember(corr_defs(:,1), corrections_i_want_subregions));
             [~, pi0_s, info_s] = LaBGAScore_Storey_FDR(pv);
             Tsub = table(nm, m1, m2, m1-m2, tv, dv, pv, ...
                 'VariableNames', {'region','mean_g1','mean_g2','diff','t','cohens_d','p'});
-            sub_cols = cell(numel(wh_sub),1);
-            for z = 1:numel(wh_sub)
-                sub_cols{z} = corr_defs{wh_sub(z),3};
-                margs = {};
-                if ~isempty(corr_defs{wh_sub(z),2}), margs = {'method', corr_defs{wh_sub(z),2}}; end
-                Tsub.(sub_cols{z}) = LaBGAScore_Storey_FDR(pv, margs{:}, 'verbose', false);
+            Csub = plugin_signature_family_correct(pv, corrections_i_want_subregions, '');
+            sub_cols = Csub.Properties.VariableNames';
+            for z = 1:numel(sub_cols)
+                Tsub.(sub_cols{z}) = Csub.(sub_cols{z});
             end
             Tsub = sortrows(Tsub, 'p');
             Tsub.set = repmat({lbl}, height(Tsub), 1);
@@ -1164,25 +1080,12 @@ if do_nps_subregions && ~isequal(sig_test_type,'continuous') && isfield(DAT, 'NP
             NPSSUBSUM = [NPSSUBSUM; Tsub]; %#ok<AGROW>
 
             % violin panel, ordered as the table
-            fh_s = create_figure(sprintf('NPS %s subregions %s', lbl, DAT.contrastnames{i}));
             [~, ord] = ismember(Tsub.region, nm);
-            xg1 = (1:3:3*nreg); xg2 = xg1 + 1;
-            violinplot(Y1(ord), 'x', xg1, 'facecolor', gcolors{1}, 'edgecolor', 'none', ...
-                'facealpha', 0.45, 'mc', 'k', 'medc', [.3 .3 .3], 'pointsize', 8, 'plotlegend', 0);
-            violinplot(Y2(ord), 'x', xg2, 'facecolor', gcolors{2}, 'edgecolor', 'none', ...
-                'facealpha', 0.45, 'mc', 'k', 'medc', [.3 .3 .3], 'pointsize', 8, 'plotlegend', 0);
-            xlim([min(xg1) - 1.5, max(xg2) + 1.5]);
-            set(gca, 'XTick', xg1 + 0.5, 'XTickLabel', Tsub.region, 'XTickLabelRotation', 45);
-            ylabel(sprintf('NPS %s subregion response', lower(lbl)));
-            title(sprintf('NPS %s subregions: %s vs %s', lbl, gnames{1}, gnames{2}), 'FontSize', 14);
-            yline(0, ':', 'Color', [.5 .5 .5]);
-            yl = ylim; ytxt = yl(2) - 0.03*range(yl);
-            for rgn = 1:nreg
-                star = ''; if Tsub.q_Storey(rgn) < .05, star = '**'; elseif Tsub.p(rgn) < .05, star = '*'; end
-                if ~isempty(star), text(xg1(rgn)+0.5, ytxt, star, 'HorizontalAlignment','center','FontSize',16); end
-            end
-            xlabel('* p < .05   ** q_{Storey} < .05', 'Interpreter', 'tex');
-            plugin_set_figure_size('fig', fh_s);
+            fh_s = plugin_signature_family_violin(Y1(ord), Y2(ord), Tsub.region, Tsub, ...
+                'suffix', '', 'p', Tsub.p, 'colors', gcolors, ...
+                'figtitle', sprintf('NPS %s subregions %s', lbl, DAT.contrastnames{i}), ...
+                'title', sprintf('NPS %s subregions: %s vs %s', lbl, gnames{1}, gnames{2}), ...
+                'ylabel', sprintf('NPS %s subregion response', lower(lbl)));
             drawnow, snapnow
 
         end

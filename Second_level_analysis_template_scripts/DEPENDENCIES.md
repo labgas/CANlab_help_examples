@@ -1,7 +1,7 @@
 # CANlab_help_examples (LaBGAS fork) — dependency overview
 
 > **Generated file — do not edit.** Regenerate with
-> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 43 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
+> `LaBGAScore_dep_report('/data/master_github_repos/CANlab_help_examples', 'files', <the 46 files documented here>, 'outdir', '/data/master_github_repos/CANlab_help_examples/Second_level_analysis_template_scripts')`
 > (see `clean/LaBGAScore_dep_report.m` in LaBGAScore).
 > Generated 2026-12-23 by MATLAB 2021a.
 
@@ -41,9 +41,9 @@ than guessed:
 | `c2h_run_mediation_betweenperson` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore, MediationToolbox | 8 | 1 |
 | `c2i_dice_conjunction` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 16 | 6 |
 | `d10_signature_riverplots` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 4 | 0 |
-| `d_signature_responses_generic` | Second_level_analysis_template_scripts | — | 0 | 0 |
+| `d_signature_responses_generic` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 7 | 3 |
 | `e1_corr_patterns` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 9 | 0 |
-| `h_signature_responses_group_diff` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 9 | 1 |
+| `h_signature_responses_group_diff` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 8 | 1 |
 | `mvpa_reg_cov_benchmark_algorithms` | Second_level_analysis_template_scripts | CanlabCore | 5 | 2 |
 | `mvpa_reg_cov_oofmri` | Second_level_analysis_template_scripts | CanlabCore, ooFmriDataObjML | 7 | 2 |
 | `mvpa_reg_cov_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 8 | 2 |
@@ -53,6 +53,9 @@ than guessed:
 | `mvpa_st_predictive_model` | Second_level_analysis_template_scripts | CanlabCore | 4 | 1 |
 | `plugin_resample_mask_to_data` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `plugin_searchlight_correlation` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
+| `plugin_signature_family_correct` | Second_level_analysis_template_scripts | LaBGAScore | 1 | 0 |
+| `plugin_signature_family_violin` | Second_level_analysis_template_scripts | CanlabCore, LaBGAScore | 4 | 0 |
+| `plugin_signature_onesample_test` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `prep_1_set_conditions_contrasts_colors` | Second_level_analysis_template_scripts | CanlabCore | 2 | 0 |
 | `prep_1b_prep_behavioral_data` | Second_level_analysis_template_scripts | — | 0 | 0 |
 | `prep_2_load_image_data_and_save` | Second_level_analysis_template_scripts | CanlabCore, ComBatHarmonization, LaBGAScore, canlab_single_trials, spm12 | 11 | 1 |
@@ -79,8 +82,8 @@ than guessed:
 
 | Repository | Call edges | Distinct functions |
 |---|---:|---:|
-| CanlabCore | 285 | 74 |
-| LaBGAScore | 40 | 15 |
+| CanlabCore | 293 | 75 |
+| LaBGAScore | 44 | 15 |
 | ooFmriDataObjML | 22 | 14 |
 | canlab_single_trials | 4 | 2 |
 | MediationToolbox | 3 | 2 |
@@ -308,7 +311,18 @@ No external dependencies.
 
 `Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/d_signature_responses_generic.m`
 
-No external dependencies.
+**CanlabCore**
+
+- `barplot_columns`
+- `create_figure`
+- `format_strings_for_legend`
+- `mean` *(@fmri_surface_data)* — `dotcall`, 2 candidates
+- `region` *(@region)* — `dotcall`
+
+**LaBGAScore**
+
+- `LaBGAScore_Storey_FDR`
+- `plugin_set_figure_size`
 
 ### `e1_corr_patterns`
 
@@ -341,7 +355,6 @@ No external dependencies.
 - `region` *(@region)* — `dotcall`
 - `seaborn_colors`
 - `ttest2_printout`
-- `violinplot`
 
 **LaBGAScore**
 
@@ -449,6 +462,34 @@ No external dependencies.
 
 - `replace_empty` *(@fmri_surface_data)* — `ambiguous_within_repo`, 2 candidates
 - `statistic_image` *(@statistic_image)*
+
+### `plugin_signature_family_correct`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/plugin_signature_family_correct.m`
+
+**LaBGAScore**
+
+- `LaBGAScore_Storey_FDR`
+
+### `plugin_signature_family_violin`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/plugin_signature_family_violin.m`
+
+**CanlabCore**
+
+- `create_figure`
+- `seaborn_colors`
+- `violinplot`
+
+**LaBGAScore**
+
+- `plugin_set_figure_size`
+
+### `plugin_signature_onesample_test`
+
+`Second_level_analysis_template_scripts/core_scripts_to_run_without_modifying/plugin_signature_onesample_test.m`
+
+No external dependencies.
 
 ### `prep_1_set_conditions_contrasts_colors`
 

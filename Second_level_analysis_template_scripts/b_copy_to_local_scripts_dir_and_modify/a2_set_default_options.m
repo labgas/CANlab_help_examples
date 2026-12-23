@@ -620,6 +620,9 @@ signatures_to_plot = {};                                        % default empty
                                                                     % cell array of selected signatures in DAT.SIG_conditions.(myscaling_sigs).(similarity_metric_sigs).(keyword_sigs).signaturenames to plot, separated by commas (or blanks)
                                                                         % NOTE:
                                                                         % d10 script will not work with individual signatures, only with groups defined in load_image_set
+% d v2.0 sets its other options (subsets_i_want, adjust_for_group, adjust_for_covs,
+% corrections_i_want, sig_results_tag, do_nps_subregions) in the script itself, as h
+% does; signatures_to_plot is used there only when subsets_i_want is empty.
 
 
 %% E1_CORR_PATTERNS

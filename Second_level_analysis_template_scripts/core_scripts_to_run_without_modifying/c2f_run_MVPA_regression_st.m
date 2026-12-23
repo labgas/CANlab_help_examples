@@ -192,10 +192,15 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2f_run_MVPA_regression_st.m         v7.1
+% c2f_run_MVPA_regression_st.m         v7.2
 %
 % last modified: 2026/12/23
 %
+% v7.2  A figure is opened before each bootstrap/stability montage: the
+%       default 'compact' montage draws into the current figure, so these
+%       maps landed on the previous one. The observed-versus-predicted plot
+%       passes 'exclude_low_range_X' to line_plot_multisubject, whose raw
+%       slope test was dominated by subjects with near-constant ratings.
 % v7.1  The object is always reloaded from disk: this script changes fmri_dat
 %       in place (outcome column, mask, scaling, group subset), so an object
 %       left in the workspace by an earlier run could be reused already
@@ -682,8 +687,21 @@ if strcmp(ml_method_mvpa_reg_st, 'predictive_model')
 
     figure
     colors_cell = mat2cell(distinguishable_colors(n_subj), ones(1, n_subj));
+    % 'exclude_low_range_X' (v7.2): line_plot_multisubject's own slope test
+    % (printed below the plot) averages raw per-subject slopes of predicted on
+    % observed. A subject whose ratings barely vary gets an enormous slope
+    % (eBPT s5: 87.9 for a subject with rating SD 0.13; median SD 12.5), which
+    % swamped the mean (b = 0.41, t(192) = 0.87, p = .38, against a median
+    % slope of 0.05). This drops subjects whose observed range is below the
+    % group's 5th percentile from that test only; the plot and every number
+    % above it are unchanged.
     [han, ~, ~, slope_stats] = line_plot_multisubject(mvpa_st_stats.Yeval, mvpa_st_stats.yfit, ...
-        'subjid', subject_id, 'group_avg_ref_line', 'MarkerTypes', 'o', 'colors', colors_cell);
+        'subjid', subject_id, 'group_avg_ref_line', 'MarkerTypes', 'o', 'colors', colors_cell, ...
+        'exclude_low_range_X');
+    fprintf(['\nNOTE: the slope test above (line_plot_multisubject) is in outcome units and\n' ...
+             'leaves out subjects whose observed range is below the group''s 5th percentile.\n' ...
+             'The primary within-subject test is the mean Fisher z of the per-subject r\n' ...
+             'reported under "cross-validated performance", with its permutation p.\n\n']);
     for i = 1:size(han.line_handles, 2)
         han.line_handles(1, i).LineWidth = 1;
         han.point_handles(1, i).MarkerSize = 3;
@@ -838,6 +856,7 @@ if strcmp(ml_method_mvpa_reg_st, 'predictive_model')
                 continue
             end
 
+            figure;   % compact montage draws into gcf: without this it lands on the previous figure
             o2 = montage(r, 'colormap', 'splitcolor', {[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
             o2 = title_montage(o2, 5, [analysis_string ' ' thr_list_st{th, 3} ' ' mask_string]);
             figtitle = sprintf('%s_boot_%s_montage_%s_%s', algorithm_mvpa_reg_st, thr_list_st{th, 1}, myscaling_mvpa_reg_st, mask_string);
@@ -880,6 +899,7 @@ if strcmp(ml_method_mvpa_reg_st, 'predictive_model')
             r = region(stab_si_st, 'noverbose');
             r(cat(1, r.numVox) < k_threshold_mvpa_reg_st) = [];
             if ~isempty(r)
+                figure;   % compact montage draws into gcf: without this it lands on the previous figure
                 o2 = montage(r, 'colormap', 'splitcolor', {[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
                 o2 = title_montage(o2, 5, [analysis_string ' stability selection ' mask_string]);
                 figtitle = sprintf('%s_stability_montage_%s_%s', algorithm_mvpa_reg_st, myscaling_mvpa_reg_st, mask_string);

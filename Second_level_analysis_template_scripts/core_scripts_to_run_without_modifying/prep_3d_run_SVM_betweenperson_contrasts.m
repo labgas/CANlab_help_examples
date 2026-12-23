@@ -134,9 +134,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3d_run_SVM_betweenperson_contrasts.m         v9.2
+% prep_3d_run_SVM_betweenperson_contrasts.m         v9.3
 %
-% last modified: 2026/12/21
+% last modified: 2026/12/23
 %
 % v9.0  Rewritten on svm_betweenperson_predictive_model (stratified folds,
 %       nested C, AUC with DeLong CI, whole-procedure permutation, class
@@ -157,6 +157,10 @@
 %       (leave-one-site-out), group x level tables and the nuisance benchmark;
 %       myscaling_svm_between 'zscorevoxels'. All off by default: results
 %       without them are unchanged.
+% v9.3  A figure is opened before each 'compact' montage. That layout draws
+%       into the current figure, so the weight maps landed on the permutation
+%       histogram, the ROC curve or the previous regioncenters figure, in
+%       interactive and headless runs alike.
 %
 %
 % -------------------------------------------------------------------------
@@ -438,6 +442,7 @@ for c = cons_run
     fprintf('\nMONTAGE UNTHRESHOLDED SVM WEIGHTS (all subjects, C = %.3g; positive = %s), %s, %s, SCALING: %s\n\n', ...
         out.C_best, gn{1}, analysisname, mask_string, scaling_string);
     r = region(out.pm_full.weights.weight_obj, 'noverbose');
+    figure;   % compact montage draws into gcf: without this it lands on the previous figure
     o2 = montage(r, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
     o2 = legend(o2);
     o2 = title_montage(o2, 5, [analysisname ' between-person SVM unthresholded ' mask_string ' ' scaling_string]);

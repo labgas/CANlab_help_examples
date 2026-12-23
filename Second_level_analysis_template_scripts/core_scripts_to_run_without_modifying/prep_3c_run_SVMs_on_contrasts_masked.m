@@ -220,9 +220,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3c_run_SVMs_on_contrasts_masked.m         v9.4
+% prep_3c_run_SVMs_on_contrasts_masked.m         v9.5
 %
-% last modified: 2026/12/21
+% last modified: 2026/12/23
 %
 % v9.0  New default engine ml_method_svm = 'predictive_model'
 %       (svm_contrasts_predictive_model.m), after a benchmark of all three
@@ -270,6 +270,10 @@
 %       The all-image model (pm_full, bootstrapped by c2) is fitted with
 %       fitclinear run to the optimum (BetaTolerance 0, DeltaGradientTolerance
 %       1e-8), as the Gram core; the defaults stopped at ~8x the minimum.
+% v9.5  A figure is opened before each 'compact' montage. That layout draws
+%       into the current figure, so the weight maps landed on the permutation
+%       histogram, the ROC curve or the previous regioncenters figure, in
+%       interactive and headless runs alike.
 % v9.5  searchlight_cv_svm: 'kfold' runs the searchlight on the whole-brain
 %       model's folds (repeat 1) instead of leave one subject out (default,
 %       unchanged; faster, no fold-split randomness). Validated on
@@ -594,6 +598,7 @@ for c = 1:kc
         fprintf('\nMONTAGE UNTHRESHOLDED SVM WEIGHTS (all images, C = %.3g), CONTRAST: %s, %s, SCALING: %s\n\n', ...
             out.C_best, analysisname, mask_string, scaling_string);
         r = region(out.pm_full.weights.weight_obj, 'noverbose');
+        figure;   % compact montage draws into gcf: without this it lands on the previous figure
         o2 = montage(r, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
         o2 = legend(o2);
         o2 = title_montage(o2, 5, [analysisname ' unthresholded ' mask_string ' ' scaling_string]);
@@ -987,6 +992,7 @@ for c = 1:kc
                 r = region(weight_obj);
         end
     
+    figure;   % compact montage draws into gcf: without this it lands on the previous figure
     o2 = montage(r, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
     
     % TO DO: test alternative predict/newapi code
@@ -1027,6 +1033,7 @@ for c = 1:kc
             s = sl_stats.tfce_stat_image;
             s.dat(sl_stats.real_auc < 0.50) = 0;
             
+            figure;   % compact montage draws into gcf: without this it lands on the previous figure
             o3 = montage(s, 'maxcolor', [0.94 0.98 0.13], 'mincolor', [0.47 0.11 0.43], 'cmaprange', [min(s.dat) max(s.dat)]); % colormap ~ inferno in MRIcroGL
             o3 = legend(o3);
             o3 = title_montage(o3, whmontage, [analysisname ' TFCE where searchlight AUC > 0.50 ' mask_string ' ' scaling_string]);

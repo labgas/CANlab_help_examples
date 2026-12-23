@@ -145,10 +145,13 @@
 %
 % -------------------------------------------------------------------------
 %
-% prep_3f_create_st_object.m         v4.0
+% prep_3f_create_st_object.m         v4.1
 %
-% last modified: 2026/12/22
+% last modified: 2026/12/23
 %
+% v4.1  Vif plots on a log axis, excluded trials in red: one extreme vif had
+%       flattened every other trial onto the zero line. The ten highest vifs
+%       are listed, and trial counts are printed again after the exclusion.
 % v4.0  Rewritten (proj_eBPT_Yoni model_2_singletrial). Trials matched on
 %       SPM design column + run + condition + onset instead of sort order
 %       (v3.4 could pair a con image with another trial's rating); every row
@@ -533,18 +536,32 @@ if any(nbad)
     end
 end
 
+% Plots on a log axis (v4.1): one extreme vif (eBPT: 70572) put every other
+% trial on a linear axis's zero line, so the plots read as "all vifs are 0".
+% Kept trials are grey, excluded ones red; the threshold is the red line.
+vv = mt.vifvalue;
+vv_plot = max(vv, 1);                               % vif >= 1 by definition; guards log(0)
+fprintf('\nHighest vifs:\n');
+[~, ord] = sort(vv, 'descend');
+for i = ord(1:min(10, numel(ord)))'
+    fprintf('  %-12s %-10s trial %2d: %10.2f%s\n', char(mt.subject(i)), char(mt.condition(i)), mt.trial(i), vv(i), ...
+        ternary_vif(bad(i), '  (excluded)', ''));
+end
+
 figure;
-plot(mt.vifvalue, '.'); hold on
+semilogy(find(~bad), vv_plot(~bad), '.', 'Color', [.5 .5 .5]); hold on
+semilogy(find(bad), vv_plot(bad), '.', 'Color', [.85 .1 .1], 'MarkerSize', 12);
 yline(vif_threshold_dat_st, 'r');
-box off; xlabel('trial (all subjects)'); ylabel('variance inflation factor');
-title(sprintf('vifs over all trials; threshold %g', vif_threshold_dat_st));
+box off; xlabel('trial (all subjects)'); ylabel('variance inflation factor (log scale)');
+title(sprintf('vifs over all trials; %d of %d at or above %g (red) are excluded', sum(bad), numel(bad), vif_threshold_dat_st));
 plugin_set_figure_size;
 drawnow, snapnow;
 
 figure;
-boxplot(mt.vifvalue, mt.condition); hold on
+boxplot(vv_plot, mt.condition); hold on
+set(gca, 'YScale', 'log'); ylim([1, 1.5 * max(vv_plot)]);   % explicit limits: boxplot's own are linear
 yline(vif_threshold_dat_st, 'r');
-box off; ylabel('variance inflation factor'); title('vifs per condition');
+box off; ylabel('variance inflation factor (log scale)'); title('vifs per condition, before exclusion');
 plugin_set_figure_size;
 drawnow, snapnow;
 
@@ -552,6 +569,16 @@ if any(bad)
     fmri_dat = get_wh_image(fmri_dat, find(~bad));
 end
 trial_report = groupsummary(fmri_dat.metadata_table, {'subject','condition'});
+
+% Counts AFTER the vif exclusion (v4.1): the table printed when the trials
+% were matched is from before it.
+fprintf('\nAfter vif exclusion: trials per subject and condition median %g (range %g-%g)\n', ...
+    median(trial_report.GroupCount), min(trial_report.GroupCount), max(trial_report.GroupCount));
+if ismember('group', fmri_dat.metadata_table.Properties.VariableNames)
+    disp(groupsummary(fmri_dat.metadata_table, {'condition','group'}, {'mean','std'}, behav_outcome_dat_st));
+else
+    disp(groupsummary(fmri_dat.metadata_table, 'condition', {'mean','std'}, behav_outcome_dat_st));
+end
 
 fprintf('\nFinal object: %d trials, %d subjects, %d voxels\n', size(fmri_dat.dat, 2), numel(unique(fmri_dat.metadata_table.subject)), size(fmri_dat.dat, 1));
 
@@ -583,4 +610,9 @@ else
     after = find((1:height(T))' > r & ~cellfun(@isempty, regexp(T.(condcol), rule, 'once')), 1);
     rr = after;
 end
+end
+
+function s = ternary_vif(c, a, b)
+% a if c, else b
+if c, s = a; else, s = b; end
 end

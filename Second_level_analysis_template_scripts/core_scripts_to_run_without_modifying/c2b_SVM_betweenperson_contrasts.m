@@ -56,9 +56,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2b_SVM_betweenperson_contrasts.m         v9.2
+% c2b_SVM_betweenperson_contrasts.m         v9.3
 %
-% last modified: 2026/12/21
+% last modified: 2026/12/23
 %
 % v9.0  Rewritten for prep_3d v9.0 (svm_betweenperson_predictive_model):
 %       bootstrap of the full-data model with the empirical p floor check,
@@ -71,6 +71,10 @@
 %       variables prep_3d used are read from its results (same subjects), the
 %       bootstrap runs on images residualised on all subjects when prep_3d had
 %       covs_svm_between (as its all-subject model); nuisance summary printed.
+% v9.3  A figure is opened before each 'compact' montage. That layout draws
+%       into the current figure, so the weight maps landed on the permutation
+%       histogram, the ROC curve or the previous regioncenters figure, in
+%       interactive and headless runs alike.
 %
 % -------------------------------------------------------------------------
 
@@ -333,6 +337,7 @@ for c = 1:kc
                 fprintf('No voxels survive.\n');
                 continue
             end
+            figure;   % compact montage draws into gcf: without this it lands on the previous figure
             o2 = montage(r, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
             o2 = legend(o2);
             o2 = title_montage(o2, 5, sprintf('%s SVM weights (+ = %s) %s %g %s %s', analysisname, gn{1}, thr{tt, 1}, thr{tt, 2}, mask_string, scaling_string));
@@ -370,6 +375,7 @@ for c = 1:kc
             fobj.dat(fobj.dat < ss_c.threshold) = 0;
             if any(fobj.dat)
                 r = region(fobj, 'noverbose');
+                figure;   % compact montage draws into gcf: without this it lands on the previous figure
                 o2 = montage(r, 'colormap', 'maxcolor', [1 1 0], 'mincolor', [.9 .4 0]);
                 o2 = title_montage(o2, 5, sprintf('%s selection frequency >= %.2f (top-%d)', analysisname, ss_c.threshold, ss_c.k));
                 set(gcf, 'Tag', sprintf('%s_%s_between_stability_montage_%s_%s', analysisname, results_suffix, mask_string, scaling_string));
@@ -436,6 +442,7 @@ for c = 1:kc
                 end
                 
                 fprintf('\nMONTAGE SEARCHLIGHT AUC AT %s, k = %d, %s, %s, SCALING: %s\n\n', upper(slmaps{mm, 1}), k_threshold_svm_between, analysisname, mask_string, scaling_string);
+                figure;   % compact montage draws into gcf: without this it lands on the previous figure
                 o2 = montage(r, 'colormap', 'maxcolor', [0.94 0.98 0.13], 'mincolor', [0.47 0.11 0.43], 'cmaprange', [0.5 max(sl.auc)]);
                 o2 = legend(o2);
                 o2 = title_montage(o2, 5, [analysisname ' searchlight AUC, ' slmaps{mm, 1} ' ' mask_string ' ' scaling_string]);

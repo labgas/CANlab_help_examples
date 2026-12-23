@@ -97,9 +97,9 @@ So:
 | `c2h_run_mediation_betweenperson.m` | Between-person PDM on second-level CONTRAST images: X = group from `DAT.BETWEENPERSON.group`, M = the subject's contrast image, Y = a between-person outcome. Counterpart of `c2g`, needing no `prep_` step of its own because contrast images are already part of the standard pipeline; options `*_pdm_bp` (v1.2) |
 | `c2i_dice_conjunction.m` | Signed Dice and conjunction of two voxel-wise t-maps over uncorrected, FDR, TFCE-FWE and proportional (top x% \|t\|) thresholds, via `LaBGAScore_dice_conjunction`. `within_groups`: the contrast within each of two groups of one model (cell-means GLM, covariates centred at the whole-sample mean; TFCE per group on covariate-adjusted images); `vs_reference` (v1.2): two groups each against a shared reference group, conjunction only (the shared reference inflates Dice); `two_results`: one image from each of two `prep_3a` results files |
 | `prep_4_apply_signatures_and_save.m` | Applies selected CANlab signature patterns to conditions/contrasts, saves to `DAT.SIG_conditions`/`DAT.SIG_contrasts` |
-| `d_signature_responses_generic.m` | Plots and tests signature responses from `prep_4_...` |
+| `d_signature_responses_generic.m` | Tests signature responses from `prep_4_...` against zero per condition and contrast (v2.0, built like `h`): one-sample and covariate-adjusted tests, family corrections, csv/mat tables, violin and bar panels |
 | `d10_signature_riverplots.m` | Riverplots of signature responses (cosine similarity) from `prep_4_...`; works only on signature *groups*, not individual signatures |
-| `h_signature_responses_group_diff.m` | Group comparison of signature responses from `prep_4_...`, unadjusted and optionally covariate-adjusted; corrects across the signature family with the methods named in `corrections_i_want` and writes a summary table plus violin panels |
+| `h_signature_responses_group_diff.m` | Group comparison of signature responses from `prep_4_...`, unadjusted and optionally covariate-adjusted; corrects across the signature family with the methods named in `corrections_i_want` and writes a summary table plus violin panels (v1.2: through the plugins shared with `d`) |
 | `e1_corr_patterns.m` | Pairwise searchlight correlation maps between condition/contrast images (`plugin_searchlight_correlation`, group-mean or within-subject level) |
 
 Minor naming mismatch worth noting (not a bug to fix): `e1_corr_patterns.m`'s internal `%%` title says `e1_corr_patterns_conds.m`.
@@ -140,9 +140,9 @@ The last three were found by LaBGAScore's dependency tooling and were previously
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
-`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 23 scripts in README.md's Script reference (4 Group 1 + 19 Group 2, `c2i_dice_conjunction` added 2026-12-16, `prep_3d`/`c2b` 2026-12-22) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1) and the five between-person / shared SVM helpers (`svm_betweenperson_get_data`, `_predictive_model`, `_searchlight`, `svm_linear_path_gram`, `svm_residualize_map`; added 2026-12-22) and the single-trial engine `mvpa_st_predictive_model` (added 2026-12-23, with the prep_3f/c2f/c2g/c2h renames), so 43 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
+`DEPENDENCIES.md` in THIS folder (not the repo root — it documents this folder, so it lives here) is the **generated**, authoritative version of the above, produced by `LaBGAScore_dep_report`. It covers the 23 scripts in README.md's Script reference (4 Group 1 + 19 Group 2, `c2i_dice_conjunction` added 2026-12-16, `prep_3d`/`c2b` 2026-12-22) plus the six `mvpa_reg_cov_*` helpers, `plugin_resample_mask_to_data` and `plugin_searchlight_correlation` (both added 2026-12-18), the six `svm_contrasts_*` helpers (added 2026-12-19, prep_3c/c2 v9.0; `svm_contrasts_searchlight` with v9.1) and the five between-person / shared SVM helpers (`svm_betweenperson_get_data`, `_predictive_model`, `_searchlight`, `svm_linear_path_gram`, `svm_residualize_map`; added 2026-12-22) the single-trial engine `mvpa_st_predictive_model` (added 2026-12-23, with the prep_3f/c2f/c2g/c2h renames) and the three signature plugins shared by `d` and `h` (`plugin_signature_family_correct`, `plugin_signature_family_violin`, `plugin_signature_onesample_test`; added 2026-12-23 with d v2.0), so 46 files in all, not all ~113 in this folder. Regenerate with the file list from that table; do not hand-edit it, `dependencies.tsv` or `dependencies.yml`.
 
-**Regeneration recipe** (last run 2026-12-23, after the single-trial/mediation install; before that 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
+**Regeneration recipe** (last run 2026-12-23, after d v2.0 and the signature plugins; before that the same day, after the single-trial/mediation install; before that 2026-12-19, after prep_3c/c2 v9.1 and `svm_contrasts_searchlight`). Run headless (`matlab -nodisplay -r ... < /dev/null`, detached with `setsid`; the index rebuild takes a few minutes). `setsid` returns at once while MATLAB keeps running: wait for it to exit before starting another run, because two runs at once collide on the index cache (`LaBGAScore/clean/.dep_index_*.mat`) and fail in `save` with an HDF5 error (happened 2026-12-15):
 
 ```matlab
 % path: SPM12 first, LaBGAScore on, no extra osprey/ExploreASL, canlab_single_trials LAST
@@ -603,7 +603,7 @@ folds, label permutations within folds, TFCE / max-statistic FWE, TFCE FDR),
 - **TDT script (LaBGAScore `decoding_toolbox`) is legacy**: kept for DISCOVERIE/CFS
   reproducibility; new between-person decoding uses `prep_3d`.
 
-## The single-trial path and mediation (prep_3f v4.0, c2f v7.x, c2g v3.x, c2h v1.2; Dec 2026)
+## The single-trial path and mediation (prep_3f v4.x, c2f v7.x, c2g v3.x, c2h v1.2; Dec 2026)
 
 Evidence in `VALIDATION.md` (Single-trial regression, Multivariate mediation). Do not break:
 
@@ -632,6 +632,37 @@ Evidence in `VALIDATION.md` (Single-trial regression, Multivariate mediation). D
   once switched c2h's bootstrap off. PDM runs are seeded (`seed_pdm_bp`).
 - Study copies of c2f before v7.0, prep_3f before v4.0 and c2g before v3.0 are not
   updated by this repo; their results need the VALIDATION.md warnings.
+
+## Figures and signature families (Dec 2026)
+
+Evidence in `VALIDATION.md` (Figures; Signature responses). Do not break:
+
+- **A `figure;` before every montage that is not `'regioncenters'` or `'multirow'`.**
+  The default `'compact'` montage (`canlab_results_fmridisplay`) draws into the
+  CURRENT figure, so without it a weight map lands on the permutation histogram, the
+  ROC curve or the previous regioncenters figure. Interactive and headless runs alike:
+  not a display artefact. `'regioncenters'` opens its own tagged figure; adding a
+  `figure;` there leaves a blank one. Fixed 2026-12-23 in prep_3c v9.5, c2 v9.4,
+  prep_3d v9.3, c2b v9.3, c2f v7.2, c2g v3.2.
+- **`d` and `h` correct and plot through the same two plugins**
+  (`plugin_signature_family_correct`, `plugin_signature_family_violin`; d's test is
+  `plugin_signature_onesample_test`). Change the
+  correction set or the marks there, not in one script. The violin data must come in
+  the table's order (h v1.1 mixed sorted labels with unsorted data).
+- **h v1.2's tables equal v1.1's** (eBPT model_1, 6 csv + mat identical); rerun that
+  comparison after any refactor of either plugin.
+- **No script-local functions called from a cell that prints or snaps.** In R2021a,
+  `publish()` moves the output of such a cell to the end of the report, under the
+  last heading (reproduced 2026-12-23 with a three-cell test script; d v2.0's first
+  run showed every table and figure under "LOCAL FUNCTIONS"). Put the helper in its
+  own file (`plugin_signature_onesample_test`). h's local functions happen not to
+  trigger it; do not rely on that.
+- **Plots of a heavy-tailed diagnostic go on a log axis** (prep_3f v4.1 vifs: one vif
+  of 70572 put the 2858 others on the zero line of a linear axis).
+- **c2f passes `'exclude_low_range_X'` to `line_plot_multisubject`.** Its slope test
+  averages raw per-subject slopes and was swamped by one subject with near-constant
+  ratings (eBPT s5: b = 0.41, p = .38, median slope 0.05). The primary within-subject
+  test is c2f's own mean Fisher z.
 
 ## Mask resampling: do not re-introduce `mask.dat(mask.dat < 1) = 0`
 

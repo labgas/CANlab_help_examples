@@ -113,10 +113,14 @@
 %
 % -------------------------------------------------------------------------
 %
-% c2g_run_mediation_st.m         v3.1
+% c2g_run_mediation_st.m         v3.2
 %
 % last modified: 2026/12/23
 %
+% v3.2  A figure is opened before each 'compact' montage. That layout draws
+%       into the current figure, so the weight maps landed on the permutation
+%       histogram, the ROC curve or the previous regioncenters figure, in
+%       interactive and headless runs alike.
 % v3.1  The object is always reloaded from disk (it is changed in place).
 %       Montages and region tables are skipped, with a message, when a
 %       component has no FDR-surviving regions (montage([]) crashed).
@@ -665,6 +669,7 @@ for cont = 1:size(contrastnames2include,2)
         
         reg_unt{comp} = region(dat_unt{comp});
 
+        figure;   % compact montage draws into gcf: without this it lands on the previous figure
         o2 = montage(reg_unt{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
         o2 = legend(o2);
         o2 = title_montage(o2, whmontage, [contrastnames2include{cont} ' unthresholded PDM #' num2str(comp), ' ', mask_string, ' ', myscaling_pdm]);
@@ -771,6 +776,7 @@ for cont = 1:size(contrastnames2include,2)
 
             reg_sc{comp} = region(source_obj_cont{comp});
 
+            figure;   % compact montage draws into gcf: without this it lands on the previous figure
             o2 = montage(reg_sc{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
             o2 = legend(o2);
             o2 = title_montage(o2, whmontage, [contrastnames2include{cont} ' source reconstruction unthresholded PDM #' num2str(comp), ' ', mask_string, ' ', myscaling_pdm]);
@@ -835,6 +841,7 @@ for cont = 1:size(contrastnames2include,2)
             if isempty(reg_all_fdr{comp})
                 fprintf('no regions of %d voxels or more at FDR q < .05: montage skipped\n', k_threshold_pdm);
             else
+            figure;   % compact montage draws into gcf: without this it lands on the previous figure
             o2 = montage(reg_all_fdr{comp}, 'colormap', 'splitcolor',{[.1 .8 .8] [.1 .1 .8] [.9 .4 0] [1 1 0]});
             o2 = legend(o2);
             o2 = title_montage(o2, whmontage, [contrastnames2include{cont} ' FDR-corrected PDM # ' num2str(comp), ' ', mask_string, ' ', myscaling_pdm]);
