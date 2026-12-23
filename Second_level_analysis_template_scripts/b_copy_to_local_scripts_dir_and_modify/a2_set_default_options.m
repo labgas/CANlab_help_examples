@@ -40,9 +40,9 @@
 %
 % -------------------------------------------------------------------------
 %
-% a2_set_default_options.m         v7.4
+% a2_set_default_options.m         v7.5
 %
-% last modified: 2026/12/16
+% last modified: 2026/12/23
 %
 %
 %% PREP_2_LOAD_IMAGE_DATA_AND_SAVE & PREP_3_CALC_UNIVARIATE_CONTRAST_MAPS_AND_SAVE
@@ -317,7 +317,7 @@ max_regioncenters_montage = 21;                                 % show 'regionce
                                                                     % These montages put one titled panel per region on a single figure, so they stop
                                                                     % being readable - and stop being quick to render - once there are many. Shared by
                                                                     % c2a_second_level_regression, c2_SVM_contrasts_masked and
-                                                                    % c2g_run_multivariate_mediation_single_trial, each of which also defaults it to 21
+                                                                    % c2g_run_mediation_st, each of which also defaults it to 21
                                                                     % if it is not set here.
 BF_threshold_glm = 10;                                          % threshold for Bayes Factor maps, |BF| > 10 indicates strong evidence in favour of H1 (positive value) or H0 (negative value) - maps are 2*ln(BF10) from LaBGAScore_bf_regression (prep_3a v9.6+), see its help
 
@@ -490,7 +490,7 @@ tfce_correction_svm_between = 'fwe';                               % c2b: 'fwe' 
 atlasname_svm_between = atlasname_svm;                             % c2b: region labels
 
 
-%% PREP_3F_CREATE_ST_OBJECT (prep_3f v4.0)
+%% PREP_3F_CREATE_ST_OBJECT (prep_3f v4.1)
 % -------------------------------------------------------------------------
 
 cons2exclude_dat_st = {};                                                       % default empty                         include all single-trial conditions; cell array of condition names to exclude
@@ -517,7 +517,7 @@ run_included_dat_rw = 'run_included';           % name of index variable in phen
 % group_identifier_dat_rw = 'comorbid';           % name of group identifier variable in phenotype file; leave commented out if you don't have groups
 
 
-%% C2F_RUN_MVPA_REGRESSION_ST (c2f v7.1)
+%% C2F_RUN_MVPA_REGRESSION_ST (c2f v7.2)
 % -------------------------------------------------------------------------
 
 % GENERAL OPTIONS
@@ -558,7 +558,7 @@ dosavemvparegstats = true;                                                      
 domultilevel_mvpa_reg_st = false;                                               % legacy multilevel models, 'predict' only - WORK IN PROGRESS
 
 
-%% C2G_RUN_MEDIATION_ST (c2g v3.1)
+%% C2G_RUN_MEDIATION_ST (c2g v3.2)
 % -------------------------------------------------------------------------
 
 % GENERAL OPTIONS

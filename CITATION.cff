@@ -20,8 +20,8 @@ authors:
     orcid: "https://orcid.org/0000-0002-6540-3113"
   - name: "Cognitive and Affective Neuroscience Laboratory (CANlab)"
     website: "https://canlab.github.io"
-version: "labgas-v1.0.0"
-date-released: "2026-12-17"
+version: "labgas-v1.1.0"
+date-released: "2026-12-23"
 license: GPL-2.0-only
 repository-code: "https://github.com/labgas/CANlab_help_examples"
 url: "https://labgas.github.io"
@@ -46,6 +46,6 @@ references:
       - family-names: "Van Oudenhove"
         given-names: "Lukas"
         orcid: "https://orcid.org/0000-0002-6540-3113"
-    version: "3.2.0"
+    version: "3.3.0"
     repository-code: "https://github.com/labgas/LaBGAScore"
     notes: "Required by the templates."

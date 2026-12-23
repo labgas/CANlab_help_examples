@@ -102,8 +102,6 @@ So:
 | `h_signature_responses_group_diff.m` | Group comparison of signature responses from `prep_4_...`, unadjusted and optionally covariate-adjusted; corrects across the signature family with the methods named in `corrections_i_want` and writes a summary table plus violin panels (v1.2: through the plugins shared with `d`) |
 | `e1_corr_patterns.m` | Pairwise searchlight correlation maps between condition/contrast images (`plugin_searchlight_correlation`, group-mean or within-subject level) |
 
-Minor naming mismatch worth noting (not a bug to fix): `e1_corr_patterns.m`'s internal `%%` title says `e1_corr_patterns_conds.m`.
-
 ## Script-category convention (background)
 
 - `prep_*` — one-time setup: load data, build contrasts, apply signatures/parcellations.
@@ -130,13 +128,17 @@ Several in-scope scripts depend on a separate sibling repo, `LaBGAScore` (local 
 - Fitting first-level models (source of single-trial con images consumed by `prep_3f`): `LaBGAScore_firstlevel_s2_fit_model.m`
 - Atlas/ROI mask generation referenced in `a2_set_default_options.m`: `LaBGAScore_atlas_binary_mask_from_atlas.m`, `LaBGAScore_atlas_rois_from_atlas.m`
 
-- Parallel pool setup before bootstrap/permutation: `LaBGAScore_smart_parallel_pool_setup.m` (called from `c2a_second_level_regression.m`, `c2i_dice_conjunction.m`, `prep_3a_...`, `prep_3c_run_SVMs_on_contrasts_masked.m`)
+- Parallel pool setup before bootstrap/permutation: `LaBGAScore_smart_parallel_pool_setup.m` (called from `c2a_second_level_regression.m`, `c2f_run_MVPA_regression_st.m`, `c2i_dice_conjunction.m`, `prep_3a_...`, `prep_3c_run_SVMs_on_contrasts_masked.m`, `prep_3d_run_SVM_betweenperson_contrasts.m`)
 - Dice and conjunction of two t-maps: `LaBGAScore_dice_conjunction.m` (called from `c2i_dice_conjunction.m`)
 - Bayes factor maps: `LaBGAScore_bf_regression.m` (called from `prep_3a_...` since v9.6; replaces `estimateBayesFactor(t,'t')`, whose one-sample formula overstates H0 evidence for between-subject regressors)
 - Group TFCE: `group_tfce_from_subject_maps.m` (called from `prep_3a_...`, `c2i_dice_conjunction.m`)
 - Thresholded `fmri_data` from a `statistic_image`: `thresholded_fmri_data_from_statistic_image.m` (called from `prep_3a_...`, `c2_SVM_contrasts_masked.m`)
+- Multiple-comparison corrections: `LaBGAScore_Storey_FDR.m` (called from `prep_3a_...`, `d_signature_responses_generic.m`, `h_signature_responses_group_diff.m`, `plugin_signature_family_correct.m`)
+- Dummy coding of a factor for the design matrix: `LaBGAScore_dummy_code.m` (called from `prep_3a_...`)
+- PDM mediation report: `LaBGAScore_pdm_report.m` (called from `c2h_run_mediation_betweenperson.m`)
+- Searchlight TFCE: `tfce_volume.m` (called from `svm_contrasts_searchlight.m`, `svm_betweenperson_searchlight.m`)
 
-The last three were found by LaBGAScore's dependency tooling and were previously undocumented here.
+`DEPENDENCIES.md` lists every LaBGAScore call with its callers; the list above is the high-level summary.
 
 Document this dependency at a high level (what's called and why) rather than diving into LaBGAScore's own internals.
 
